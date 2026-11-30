@@ -259,6 +259,10 @@ The three promoted into block 01 appear here too, marked `→ see 01`, so the re
   An empty cell means the beat never recorded the week, which is not the same as "nothing to
   record" (`ok` over an empty block).
 - STALLED: computed, or why not (no Ledger snapshot 14+ days old yet; snapshot not readable).
+- The knowledge check, from last week's row in the `Check log` tab of `sources.move_log`: its result
+  (`clean` · `drift` · `unverified`), the counts and when it ran. Not `clean` → name the
+  `[GM Knowledge Check] <week>` mail, where the list is. No row → "The knowledge check did not run
+  for <week>". A missing row is the only alarm that check has, so never drop the line.
 - SOR docs changed in the last 7 days (name · modified date · which authoritative section).
 - Sources this run could not read, and why (not available on a scheduled run / read failed /
   not found).

@@ -5,7 +5,8 @@
 | `source-map.md` | step 0 of every run — which doc/tab/section is authoritative, precedence, ⛔ deprecated paths, how to read big docs |
 | `derived-state-rules.md` | `progress` step — ENDS_SOON / OVERDUE / UNDATED / STALLED / PROPOSE_DONE / DIRECTION_UNLABELLED, priority weighting (mirrors `scripts/derive_state.py`) |
 | `kpi-map.md` | `kpi` step — 19 KPI Dashboard rows, AUTO/SEMI/HUMAN, fetch sketches, runway rule, write rule |
-| `lob-skills-seed.md` | `learn` step — LOB → instrument-skills annotation + gaps (not a registry) |
+| `lob-skills-seed.md` | when a next step needs an instrument — LOB → instrument-skills annotation + gaps (not a registry) |
+| `knowledge-check.md` | `learn` — the weekly knowledge check: how a run works, the pinned-block table the script reads, every finding and its fix, install steps |
 | `config.example.json` + `config.README.md` | first install — schema of the private `~/.config/zynkr/gm.json`; never commit the real one |
 | `brief-template.md` · `routine-prompt.tmpl` | authored separately — weekly/monthly brief shape and the cloud-routine prompt template |
 

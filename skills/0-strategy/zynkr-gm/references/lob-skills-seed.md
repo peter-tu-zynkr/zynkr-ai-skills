@@ -41,9 +41,11 @@ registry.
 | 7.0 People & Talent (tracker 7.x) | P0 7.01 KPI 制度; P2 7.03 Training | zynkr-recruiter + recruiter-* (hiring); cv-customizer · career-consult (candidate side); training-* for 7.03 | 7.01 KPI / performance (zynkr-gm partly fills the metering) · org design · onboarding |
 | 8.0 Finance / 9.0 Legal | not in tracker | **zero skills**; runway meter = zynkr-gm reading `sources.finance_ledger` (the Sheet, not the stalled accounting app); monthly close = `/zynkr-accounting` | everything (accounting lives in the app, not a skill) |
 
-Refresh cadence: the *existence* half needs no refresh — it is read from Atlas every run. `learn`
-re-derives the curated half (chain order · item→instrument mapping · gaps) from Atlas + the tracker
-each quarter, or on demand when a skill ships; the brief only cites deltas.
+Refresh cadence: the *existence* half needs no refresh — it is read from Atlas every run. The
+curated half (chain order · item→instrument mapping · gaps) is kept by hand. `learn` does not
+rewrite it: each week it reports a skill this table names that Atlas no longer lists
+(`SEED_SKILL_GONE`, `knowledge-check.md`), and the row is then corrected here, as a change to this
+skill. The brief only cites deltas.
 
 ## Boundary — who owns the weekly
 

@@ -7,10 +7,13 @@ description: >-
   Ledger and ops weekly log → OKR & KPI tracker → function sheets), derives per-item state, and
   delivers one fixed-shape WEEKLY GM BRIEF — runway first, the ≤3 decisions only the GM can
   close, two clocks, P0/P1 by LOB, owners, KPI asks, decisions register, machine health — as a
-  Gmail draft, or sent by the Monday cloud routine. Trigger EAGERLY on any company-level (not
+  Gmail draft, or sent by the Monday cloud routine. It also checks its own knowledge once a week
+  (`learn`, report-only): the config's pointers, the blocks it pins and the routine's prompt,
+  against the live sources. Trigger EAGERLY on any company-level (not
   one project's) week/month focus, progress roll-up or KPI-variance ask: "/zynkr-gm", "GM 週報",
   "這週重點", "本週 focus", "本月重點", "哪些 P0 delay 了", "KPI 有沒有 off target", "H2 進度盤點",
-  "幫我盤一下 H2 專案", "what should I focus on this week", "GM brief". BOUNDARY: one project's
+  "幫我盤一下 H2 專案", "what should I focus on this week", "GM brief", and on "/zynkr-gm learn",
+  "GM knowledge check", "GM 知識檢查", "GM 的知識有沒有過期". BOUNDARY: one project's
   status mail → /project-status-update; the team tracker block, nudges and snapshots →
   /planning-tracker-sync; the team's weekly loop and Friday approvals → /zynkr-ops-weekly; deal
   pipeline → /sales-manager; consulting portfolio → /project-client-status and
@@ -73,8 +76,11 @@ it — do not guess IDs and do not proceed with placeholders.
 | `sources.plan_docs.<lob>` · `sources.eae_readme` | per-function H2 plan docs — Refresh block only, on change |
 | `sources.knowledge_directory` · `sources.org_taxonomy` | governance docs (SOR precedence table, DRIs) |
 | `sources.livestream_notes_folder` | health-check only: date of the newest weekly note |
+| `sources.move_log` | the GM's own log Sheet. Its `Check log` tab holds one row per weekly knowledge check, the only thing `learn` writes |
+| `sources.core_folder` · `sources.h2_planning_folder` · `sources.onboarding_master` | read by the knowledge check only: two folder listings, and the master doc's closed-paths block |
 | `constraints.*` | runway floor (months), books-stale days, burn cap, **burn window**, Q3/H2 end dates |
 | `routine.*` | trigger id, cron, connectors, model, subject prefix — for `render_routine_prompt.py` |
+| `knowledge_check.*` | the weekly knowledge check: `epoch_week` (fixes each week's log row), `due`, `model` |
 
 ---
 
@@ -99,9 +105,11 @@ it — do not guess IDs and do not proceed with placeholders.
 | `/zynkr-gm week send` | same, but **sends** to `recipients` (idempotent per ISO week) | scheduled / explicit |
 | `/zynkr-gm progress [LOB]` | Steps 1–4 only, printed in chat; optional LOB filter (`1.0` … `8.0`) | on demand |
 | Monday cloud routine | `week send` rendered as a self-contained prompt for the claude.ai routine (Drive + Gmail connectors) | Mon 10:00 Taipei |
+| `/zynkr-gm learn` | show the latest knowledge-check report, go through its findings with the owner, record what is accepted (see *`learn`* below) | on demand |
+| Weekly knowledge check | `scripts/run_knowledge_check.sh` on the owner's Mac: a report-only check of the config, the pinned blocks and the routine prompt against the live sources | Fri 16:00 Taipei |
 
-`kpi` (writes Actuals), `month` (monthly review + quarter/half escalation) and `learn`
-(knowledge-directory curation) are P1–P3 — see Limitations.
+`kpi` (writes Actuals) and `month` (monthly review + quarter/half escalation) are P1–P2 — see
+Limitations.
 
 ---
 
@@ -320,6 +328,11 @@ and `references/` are enough. Any change here goes into block 08 as "SOR doc cha
 
 - `sources.livestream_notes_folder`: list files, take the newest `逐字稿_*` date; if older
   than 8 days → flag "weekly curation did not run".
+- The knowledge check: `python3 scripts/knowledge_check.py row` prints `<last week>|<range>`. Read
+  that range of `sources.move_log` with `read_sheet_values` → one line in block 08: result, counts,
+  when it ran. Not `clean` → name the `[GM Knowledge Check] <week>` mail. An empty range → "The
+  knowledge check did not run for <week>". The brief only reports the row: findings are handled in
+  `/zynkr-gm learn`.
 - Calendar (local runs only, through the `claude_ai_Google_Calendar` connector — the
   workspace-mcp Calendar API is disabled): this week's events as anchors. Skip silently in
   unattended mode.
@@ -422,6 +435,51 @@ say exactly that.
 
 ---
 
+## `learn`: the weekly knowledge check
+
+This skill's knowledge sits in three places: the private config (ids, tab names, end dates), the
+reference files (the blocks and tabs they pin) and the Monday routine's rendered prompt. The
+sources keep moving: a tab is renamed, a new period's folder appears, a plan gets a newer block.
+`learn` compares the three with the live sources and reports every difference. **It is
+report-only: it changes no source, no skill file and no config.** The full reference, with every
+finding and its fix, is `references/knowledge-check.md`.
+
+**How a run works.** `scripts/knowledge_check.py plan` lists the read calls for this config. A
+headless Claude session makes exactly those calls. Two hooks (`scripts/knowledge_hooks.py`) save
+each result as the tool returned it and refuse every call the plan does not list. A planned call
+runs only because the guard allowed it, and a guard that cannot judge a call refuses it. The
+script then judges the saved files, so the same drift gives the same finding every week. A call
+with no saved result is NOT CHECKED, never clean.
+
+**Unattended, weekly.** `scripts/run_knowledge_check.sh` runs from a launchd heartbeat on the
+owner's Mac and starts a run when the check is due (`knowledge_check.due`: Friday 16:00 on the
+config's timezone by default, caught up until Monday 09:00). A run writes one row to the
+`Check log` tab of `sources.move_log`: the week, the time, the result (`clean` · `drift` ·
+`unverified`) and the counts. It sends one plain mail to the GM, `[GM Knowledge Check] <week> · …`,
+only when the result is not clean, and at most once a week. The Monday brief reads the row into
+block 08. No row means the check did not run, and the brief says so.
+
+**`/zynkr-gm learn` in a session.**
+
+1. Show the latest report: `python3 scripts/knowledge_check.py report`. When the owner wants a
+   fresh one, or it is more than a week old: `bash scripts/run_knowledge_check.sh --no-deliver`
+   (two to four minutes; it writes no row and sends no mail).
+2. Go through TO FIX first, then TO REVIEW. For each finding say what changed and what the fix
+   is. A fix belongs to one of three places:
+   - the private config: propose the exact edit, and make it only on the owner's yes;
+   - a skill file (a pinned block, `kpi-map.md`, `lob-skills-seed.md`): a change to this skill in
+     the workbench, by the usual path;
+   - the source itself (a renamed tab, a status typo): the file's owner changes it. This skill
+     never does.
+3. Record what the owner accepts as expected: `python3 scripts/knowledge_check.py accept <n> …`
+   (a number, or a range as a grouped line prints it, such as `3–4`), or `accept --review` for
+   every finding that is to review. An accepted finding stays quiet until
+   the live value behind it changes. Something that is to fix cannot be accepted.
+4. After a config change or a skill change, re-render the routine prompt and update the routine
+   (next section). The check reports `ROUTINE_PROMPT` until that is done.
+
+---
+
 ## Unattended / scheduled runs (the Monday routine)
 
 The cloud routine is this skill rendered into one self-contained prompt:
@@ -463,11 +521,17 @@ connectors, model). Differences from a local run, by design:
   stay deprecated.
 - Read caps: no whole-doc loads; plan docs only on change; target ≲100k tokens per run.
 - Unattended: draft-fallback, ask nothing, fail loud, idempotent per ISO week.
+- `learn` is report-only. It writes its one row in the `Check log` tab and its own files on the
+  laptop, and nothing else. It never edits a source, a skill file or the config by itself: a config
+  fix is made in a session, on the owner's yes. Its unattended session runs behind a guard that
+  refuses every call the plan does not list. Never start it without that guard.
 
 ## Outputs
 
 - The weekly GM brief (HTML email: draft or sent) — see `references/brief-template.md`.
 - In chat: the same brief in markdown, plus the Step 7 report.
+- The knowledge check: one row a week in the `Check log` tab, one plain mail when something
+  drifted, and the full report on the laptop (`knowledge_check.py report`).
 - (P1+) rows in the OKR & KPI tracker's `gm-weekly` / `kpi-history` / `decisions` /
   `doc-watch` tabs; KPI `Actual` cells for AUTO/SEMI metrics.
 
@@ -476,10 +540,12 @@ connectors, model). Differences from a local run, by design:
 - `references/source-map.md` · `references/derived-state-rules.md` ·
   `references/brief-template.md` · `references/kpi-map.md` · `references/lob-skills-seed.md`
 - `references/routine-prompt.tmpl` · `references/config.example.json` ·
-  `references/config.README.md`
+  `references/config.README.md` · `references/knowledge-check.md`
 - `scripts/extract_newest_block.py` · `scripts/derive_state.py` · `scripts/tracker_diff.py`
   · `scripts/kpi_locate.py` · `scripts/ledger_read.py` · `scripts/render_routine_prompt.py`
-  (all stdlib; `--selftest`)
+  · `scripts/knowledge_check.py` · `scripts/knowledge_hooks.py` (all stdlib; `--selftest`)
+- `scripts/run_knowledge_check.sh` · `scripts/com.zynkr.gm-knowledge-check.plist.tmpl` (the
+  knowledge check's runner and its launchd heartbeat)
 
 ## Limitations (v1 = P0)
 
@@ -489,8 +555,13 @@ connectors, model). Differences from a local run, by design:
   snippet: once `Snapshot` outgrows it (about six weeks of history, mid-November 2026) the cloud
   brief loses CHANGED, STALLED and the tabs after `Snapshot` (`Reports`, `Decisions`, `Proposals`)
   and says so; the local run keeps the full read. The lasting fix belongs in zynkr-ops-weekly (a
-  small current-week tab, or Snapshot newest-first) or in moving this routine to the laptop. P1 adds `kpi` writes; P2 adds `month` (+ Q3/H2 checkpoint scoring); P3
-  adds `learn` (knowledge-directory curation, propose → `--apply` interactive only).
+  small current-week tab, or Snapshot newest-first) or in moving this routine to the laptop. P1 adds `kpi` writes; P2 adds `month` (+ Q3/H2 checkpoint scoring).
+- `learn` reports and never repairs. It sees names, shapes and dates: it cannot tell that a block's
+  text is still true, only that the block is there and whether a watched one changed. It runs on
+  the owner's Mac, so a Mac that is off all weekend skips a week (the Monday brief says so). The
+  support knowledge base and Atlas knowledge are not part of it. Its fence is the guard hook: if
+  the hooks did not load, the tools the owner's own Claude Code settings allow for every session
+  would stay allowed (`references/knowledge-check.md` → *What the fence does not cover*).
 - The tracker's status vocabulary has no 延遲; overdue and undated are inferred from
   dates that are often placeholders — the brief makes that visible rather than hiding it.
 - Cloud runs cannot see CRM/calendar; those lines say so.
@@ -503,6 +574,8 @@ connectors, model). Differences from a local run, by design:
 - Every P0 appears in 03 exactly once, with a state?
 - Any HUMAN metric invented? (must be none)
 - Unattended: exactly one send or one draft; idempotency respected; nothing asked?
+- `learn`: was anything written besides the `Check log` row and the laptop's own files? (must be
+  nothing) Does every finding the owner was shown carry its fix?
 
 **Plain-language check** (the template's closing section, run before delivering — any "no" is a
 rewrite, not a note):

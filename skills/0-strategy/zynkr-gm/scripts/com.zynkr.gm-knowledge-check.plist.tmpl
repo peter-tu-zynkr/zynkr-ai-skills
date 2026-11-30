@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.zynkr.gm-knowledge-check</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>__HOME__/.claude/skills/zynkr-gm/scripts/run_knowledge_check.sh</string>
+    </array>
+    <!-- A heartbeat, NOT the schedule. launchd fires in the MACHINE's timezone and has no timezone
+         field; the check is due on the config's clock (knowledge_check.due). The runner asks
+         knowledge_check.py what is due; nothing due => it exits in milliseconds without starting
+         Claude. -->
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict><key>Minute</key><integer>20</integer></dict>
+        <dict><key>Minute</key><integer>50</integer></dict>
+    </array>
+    <key>RunAtLoad</key>
+    <false/>
+    <key>StandardOutPath</key>
+    <string>__HOME__/Library/Logs/zynkr-gm-knowledge-check.launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/Library/Logs/zynkr-gm-knowledge-check.launchd.err</string>
+</dict>
+</plist>

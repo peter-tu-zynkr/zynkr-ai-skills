@@ -1,0 +1,2117 @@
+#!/usr/bin/env python3
+"""knowledge_check.py — zynkr-gm `learn`: does the skill's knowledge still match the live sources?
+
+The skill's knowledge sits in three places: the private config (ids, tabs, dates), the reference
+files (the blocks and tabs they pin) and the cloud routine's rendered prompt. This script compares
+them with what the sources say today and reports the differences. It fixes nothing (SKB-153).
+
+The work is split in two. A Claude session is the hands: it makes the read calls `plan` lists,
+exactly as written, and a hook (knowledge_hooks.py) saves each result as the tool returned it. This
+script is the judge: `compare` reads only those saved files, so the same drift gives the same
+finding every week, and a call with no saved result is NOT CHECKED, never clean.
+
+Sub-commands
+  due      is this week's check owed now?  prints `start|<week>|<why>` or `none|<week>|<why>`
+  plan     write the run folder: plan.json (the calls), settings.json (the hooks), prompt.txt
+  prompt   print the session's prompt
+  compare  judge the saved results: findings.json, report.md, mail.txt, delivery.json
+  receipt  check the delivered row against the intended one: receipt.json
+  report   print the latest run's report
+  row      print `<week>|<range>`: where one week's row sits in the Check log (default: last week)
+  accept   record findings as expected (the owner, in an interactive session; never in a run)
+  lint     repo-side: the pinned-block table, the example config, the catalogue (CI runs it)
+
+Exit codes: compare 0 clean · 1 drift · 3 something could not be checked (always 0 with --session);
+receipt 0 ok · 1 not ok; lint 0 · 1; due 0 (2 when it cannot answer); plan 0 · 2.
+The catalogue of findings and their fixes: references/knowledge-check.md.
+
+Python 3.9+, standard library only.
+"""
+import argparse
+import ast
+import contextlib
+import datetime as dt
+import difflib
+import html
+import io
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import unicodedata
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.dont_write_bytecode = True        # /skill-sync compares this folder file by file: leave no __pycache__ in it
+import knowledge_hooks as kh          # noqa: E402
+import render_routine_prompt as rrp   # noqa: E402
+
+GW = "mcp__google-workspace__"
+T_META = GW + "get_drive_file_permissions"
+T_SHEET = GW + "get_spreadsheet_info"
+T_DOC = GW + "get_doc_as_markdown"
+T_DOCTABS = GW + "inspect_doc_structure"
+T_FOLDER = GW + "list_drive_items"
+T_ROWS = GW + "read_sheet_values"
+T_ATLAS = "mcp__zynkr-atlas__list_artifacts"
+
+LOG_TAB = "Check log"
+LOG_HEADER = ["week", "ran_at_utc", "result", "to_fix", "to_review", "not_checked", "accepted", "checks"]
+SUBJECT_PREFIX = "[GM Knowledge Check]"
+ROW_CHUNK = 50                      # read_sheet_values prints 50 rows of a range and drops the rest
+FOLDER_PAGE = 200
+MIME_KIND = {"application/vnd.google-apps.document": "doc",
+             "application/vnd.google-apps.spreadsheet": "sheet",
+             "application/vnd.google-apps.folder": "folder"}
+
+# code: class. "fix" = the brief reads something that is wrong now. "review" = something appeared
+# or changed that the skill does not know yet: fix it, or accept it. Order = report order.
+CODES = {
+    "SRC_UNREADABLE": "fix", "SRC_TRASHED": "fix", "SRC_TYPE": "fix", "TAB_MISSING": "fix",
+    "HEADER_CHANGED": "fix", "BLOCK_MISSING": "fix", "STATUS_UNKNOWN": "fix", "ROUTINE_PROMPT": "fix",
+    "ROUTINE_OFF": "fix", "CFG_PLACEHOLDER": "fix",
+    "DATE_PASSED": "review", "DATE_NEAR": "review", "BLOCK_NEWER": "review", "BLOCK_CHANGED": "review",
+    "SRC_TITLE": "review", "TAB_NEW": "review", "FOLDER_NEW": "review", "KPI_UNMAPPED": "review",
+    "KPI_GONE": "review", "SEED_SKILL_GONE": "review", "CFG_KEY_UNKNOWN": "review",
+}
+CONFIG_FILE = "~/.config/zynkr/gm.json"
+
+
+# ── small helpers ───────────────────────────────────────────────────────────
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def load_json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def expand(p):
+    return os.path.abspath(os.path.expanduser(p))
+
+
+def default_config():
+    return os.environ.get("ZYNKR_GM_CONFIG") or CONFIG_FILE
+
+
+def default_state():
+    return os.environ.get("ZYNKR_GM_KC_STATE") or "~/.local/state/zynkr/gm-knowledge-check"
+
+
+def default_accepted():
+    return os.environ.get("ZYNKR_GM_KC_ACCEPTED") or "~/.config/zynkr/gm-knowledge.json"
+
+
+def is_placeholder(s):
+    return not isinstance(s, str) or not s or (s.startswith("<") and s.endswith(">"))
+
+
+def note_key(k):
+    """A key that holds a note for the reader, not a value the skill reads."""
+    return k.startswith(("$", "_"))
+
+
+def clean(s):
+    """A sentence as the report prints it: whitespace runs are one space, and every other character
+    stays as the source wrote it (a full-width bracket stays full-width). A name inside the sentence
+    goes through show() first, so that its own spacing is not lost here."""
+    return kh.squash(str(s)).replace("\n", " ")
+
+
+def hidden(s, i):
+    """True for a character a screen hides or a copy loses: a space at an end or next to another one,
+    any space that is not the plain one (full-width, no-break, a tab, a line break), and a character
+    with no width or shape of its own (a zero-width space, a control)."""
+    ch = s[i]
+    if ch == " ":
+        return i in (0, len(s) - 1) or s[i - 1].isspace() or s[i + 1].isspace()
+    return ch.isspace() or unicodedata.category(ch) in ("Cf", "Cc")
+
+
+def odd_spacing(name):
+    s = str(name)
+    return any(hidden(s, i) for i in range(len(s)))
+
+
+def show(name):
+    """A tab's name, a header or a status as the report prints it: as the source wrote it. A name with
+    a character that is easy to miss is printed as the JSON string that spells it out, quotes included.
+    Pasted into the config as it stands, it is the source's name again: json.loads(show(x)) == x."""
+    s = str(name)
+    if not odd_spacing(s):
+        return s
+    return '"%s"' % "".join(("\\u%04x" % ord(ch)) if hidden(s, i) else json.dumps(ch, ensure_ascii=False)[1:-1] for i, ch in enumerate(s))
+
+
+SPELLED = " (written as a JSON string, because its spacing is easy to miss: paste it as it stands, quotes included)"
+SPELLED_LIST = " A name in quotes is written as a JSON string, because its spacing is easy to miss: paste it as it stands, quotes included."
+
+
+def tick(name):
+    """A name in backticks, for a sentence of the report."""
+    return "`%s`%s" % (show(name), SPELLED if odd_spacing(name) else "")
+
+
+def brief_name(name):
+    """A name for a list of names in the mail."""
+    return show(name) + (" (a JSON string)" if odd_spacing(name) else "")
+
+
+def fold(s):
+    """A file's name for a loose comparison: compatibility forms folded too. Only for telling whether
+    two names are the same file's name, never for print."""
+    return kh.norm_text(str(s)).replace("\n", " ")
+
+
+def tz_of(config):
+    name = config.get("timezone") or "Asia/Taipei"
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(name)
+    except Exception:
+        if name == "Asia/Taipei":           # no tz database: Taiwan has no DST
+            return dt.timezone(dt.timedelta(hours=8))
+        raise SystemExit("config: cannot load timezone %r" % name)
+
+
+def now_in(config, at=None):
+    tz = tz_of(config)
+    if at:
+        n = dt.datetime.fromisoformat(at)
+        return n.replace(tzinfo=tz) if n.tzinfo is None else n.astimezone(tz)
+    return dt.datetime.now(tz)
+
+
+def week_of(d):
+    y, w, _ = d.isocalendar()
+    return "%d-W%02d" % (y, w)
+
+
+def week_monday(week):
+    m = re.fullmatch(r"(\d{4})-W(\d{2})", week or "")
+    if not m:
+        raise ValueError("not an ISO week: %r" % week)
+    return dt.date.fromisocalendar(int(m.group(1)), int(m.group(2)), 1)
+
+
+# ── when is the check due ───────────────────────────────────────────────────
+DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def schedule(config):
+    due = (config.get("knowledge_check") or {}).get("due") or {}
+    day = str(due.get("weekday") or "Fri")[:3].lower()
+    if day not in DAYS:
+        raise SystemExit("config: knowledge_check.due.weekday %r is not a weekday" % due.get("weekday"))
+    hh, mm = [int(x) for x in str(due.get("time") or "16:00").split(":")[:2]]
+    return DAYS.index(day), hh, mm, float(due.get("catch_up_hours", 65))
+
+
+def check_week(now, config):
+    """(week, due moment, state). state: open (inside the window) · early · closed."""
+    wd, hh, mm, catch = schedule(config)
+    monday = (now - dt.timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    this_due = monday + dt.timedelta(days=wd, hours=hh, minutes=mm)
+    prev_due = this_due - dt.timedelta(days=7)
+    window = dt.timedelta(hours=catch)
+    if now >= this_due:
+        return week_of(this_due.date()), this_due, ("open" if now < this_due + window else "closed")
+    if now < prev_due + window:
+        return week_of(prev_due.date()), prev_due, "open"
+    return week_of(this_due.date()), this_due, "early"
+
+
+def due_answer(config, state_dir, at=None, force=False):
+    now = now_in(config, at)
+    week, due, state = check_week(now, config)
+    if force:
+        return "start|%s|forced by hand (%s)" % (week, state)
+    if os.path.exists(os.path.join(state_dir, week + ".done")):
+        return "none|%s|done" % week
+    if os.path.exists(os.path.join(state_dir, week + ".gaveup")):
+        return "none|%s|gave up" % week
+    if state == "open":
+        return "start|%s|due since %s" % (week, due.strftime("%a %H:%M %Z"))
+    if state == "early":
+        return "none|%s|not due before %s" % (week, due.strftime("%a %H:%M %Z"))
+    return "none|%s|the catch-up window closed" % week
+
+
+# ── what the config points at ───────────────────────────────────────────────
+def walk_sources(config):
+    """Every Drive source the config names: {key, id, kind, title, tabs{label: name}, raw}."""
+    out = []
+
+    def visit(key, val, parent_kind):
+        if note_key(key.split(".")[-1]):
+            return
+        if isinstance(val, str):
+            if parent_kind:                 # a bare id under a container, e.g. plan_docs
+                out.append({"key": key, "id": val, "kind": parent_kind, "title": None, "tabs": {}, "raw": {}})
+            return
+        if not isinstance(val, dict):
+            return
+        if isinstance(val.get("id"), str):
+            kind = val.get("type") or parent_kind or ("folder" if key.endswith("_folder") else None)
+            tabs = {}
+            for k in ("tab", "authoritative_tab"):
+                if isinstance(val.get(k), str):
+                    tabs[k] = val[k]
+            for k, v in sorted((val.get("tabs") or {}).items()):
+                if isinstance(v, str) and not note_key(k):
+                    tabs["tabs." + k] = v
+            out.append({"key": key, "id": val["id"], "kind": kind, "title": val.get("title"), "tabs": tabs, "raw": val})
+            return
+        child_kind = "doc" if key.split(".")[-1] == "plan_docs" else None
+        for k, v in sorted(val.items()):
+            if isinstance(v, dict) or child_kind:
+                visit(key + "." + k, v, child_kind)
+
+    for k, v in sorted((config.get("sources") or {}).items()):
+        visit(k, v, None)
+    return out
+
+
+ANCHOR_KINDS = ("pin", "also", "watch", "tab", "list")
+ANCHORS_START, ANCHORS_END = "<!-- anchors:start -->", "<!-- anchors:end -->"
+
+
+def parse_anchors(md):
+    """The machine-read table in knowledge-check.md, between its two marker lines:
+    | kind | source key | `text` … | `file` … |"""
+    rows = []
+    a, b = md.find(ANCHORS_START), md.find(ANCHORS_END)
+    if a < 0 or b < a:
+        return rows
+    for line in md[a:b].splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 4 or cells[0].strip("` ") not in ANCHOR_KINDS:
+            continue
+        rows.append({"kind": cells[0].strip("` "), "key": cells[1].strip("` "),
+                     "texts": re.findall(r"`([^`]+)`", cells[2]), "files": re.findall(r"`([^`]+)`", cells[3])})
+    return rows
+
+
+def anchors_for(anchors, key, kinds):
+    out = []
+    for a in anchors:
+        if a["kind"] not in kinds:
+            continue
+        if a["key"] == key:
+            out.append(a)
+        elif a["key"].endswith(".*") and key.startswith(a["key"][:-1]) and not key.endswith("_archived"):
+            out.append(a)
+    return out
+
+
+def texts_of(anchors, key, kinds):
+    return [t for a in anchors_for(anchors, key, kinds) for t in a["texts"]]
+
+
+# ── the plan ────────────────────────────────────────────────────────────────
+def max_rows_of(s, default):
+    """How far down a tab the check reads: `max_rows` on the source, a whole number of rows."""
+    top = s["raw"].get("max_rows")
+    if top is None:
+        return default
+    if isinstance(top, bool) or not isinstance(top, int) or not 1 <= top <= 5000:
+        raise ValueError("sources.%s.max_rows must be a whole number from 1 to 5000" % s["key"])
+    return top
+
+
+def build_calls(config, anchors):
+    """The read calls for this config, always in the same order."""
+    acct = config.get("google_account") or ""
+    kc = config.get("knowledge_check") or {}
+    calls, seen = [], set()
+
+    def add(probe, source, tool, args, part=None, past=False):
+        sig = (tool, json.dumps(args, sort_keys=True, ensure_ascii=False))
+        if sig in seen:
+            return
+        seen.add(sig)
+        c = {"id": "c%02d" % (len(calls) + 1), "probe": probe, "source": source, "tool": tool, "args": args}
+        if part is not None:
+            c["part"] = part
+        if past:
+            c["past"] = True
+        calls.append(c)
+
+    def add_rows(probe, s, tab, top):
+        """One tab, ROW_CHUNK rows a call up to row `top`, then one look past it: rows there mean the
+        tab is longer than the check reads, and only that look can tell a full tab from a longer one."""
+        starts = list(range(1, top + 1, ROW_CHUNK))
+        for i, a in enumerate(starts):
+            rng = "'%s'!A%d:Z%d" % (tab, a, min(a + ROW_CHUNK - 1, top))
+            add(probe, s["key"], T_ROWS, {"spreadsheet_id": s["id"], "range_name": rng, "user_google_email": acct}, part=i)
+        rng = "'%s'!A%d:Z%d" % (tab, top + 1, top + ROW_CHUNK)
+        add(probe, s["key"], T_ROWS, {"spreadsheet_id": s["id"], "range_name": rng, "user_google_email": acct}, part=len(starts), past=True)
+
+    srcs = walk_sources(config)
+    for s in srcs:
+        add("meta", s["key"], T_META, {"file_id": s["id"], "user_google_email": acct})
+    for s in srcs:
+        if s["kind"] == "sheet":
+            add("tabs", s["key"], T_SHEET, {"spreadsheet_id": s["id"], "user_google_email": acct})
+    for s in srcs:
+        if s["kind"] == "doc" and (s["tabs"] or anchors_for(anchors, s["key"], ("tab",))):
+            add("doctabs", s["key"], T_DOCTABS, {"document_id": s["id"], "user_google_email": acct})
+    for s in srcs:
+        if s["kind"] == "doc" and anchors_for(anchors, s["key"], ("pin", "watch")):
+            add("doc", s["key"], T_DOC, {"document_id": s["id"], "include_comments": False, "user_google_email": acct})
+    for s in srcs:
+        if s["kind"] == "folder" and anchors_for(anchors, s["key"], ("list",)):
+            add("folder", s["key"], T_FOLDER, {"folder_id": s["id"], "page_size": FOLDER_PAGE, "user_google_email": acct})
+    for s in srcs:
+        if s["key"] == "main_tracker" and s["tabs"].get("tab"):
+            add_rows("tracker", s, s["tabs"]["tab"], max_rows_of(s, 200))
+        if s["key"] == "okr_kpi_tracker" and s["tabs"].get("tabs.kpi_dashboard"):
+            add_rows("kpi", s, s["tabs"]["tabs.kpi_dashboard"], max_rows_of(s, ROW_CHUNK))
+    if kc.get("atlas", True):
+        add("atlas", "atlas", T_ATLAS, {"max_chars": 60000})
+    trigger = (config.get("routine") or {}).get("trigger_id")
+    if not is_placeholder(trigger):
+        add("routine", "routine", kh.T_ROUTINE, {"action": "get", "trigger_id": trigger})
+    return calls
+
+
+def settings_for(hooks):
+    """The session's hooks. Claude Code blocks a call only when its PreToolUse hook ends with 2, and
+    lets it go on when the hook ends any other way. So the guard's command turns every other ending
+    (no Python, no file, a crash, its own alarm) into 2."""
+    def h(mode, tail=""):
+        return [{"type": "command", "command": '"%s" "%s" %s%s' % (sys.executable, hooks, mode, tail), "timeout": 30}]
+    m = "mcp__.*|RemoteTrigger"
+    return {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": h("guard", " || exit 2")}],
+                      "PostToolUse": [{"matcher": m, "hooks": h("capture")}],
+                      "PostToolUseFailure": [{"matcher": m, "hooks": h("capture")}]}}
+
+
+def last_week(config, at=None):
+    """The ISO week before the one `at` (or now) falls in, on the config's clock."""
+    return week_of((now_in(config, at) - dt.timedelta(days=7)).date())
+
+
+def log_row_number(config, week):
+    epoch = (config.get("knowledge_check") or {}).get("epoch_week")
+    if is_placeholder(epoch):
+        raise ValueError("knowledge_check.epoch_week is not set in the config: it fixes every week's row in the `%s` tab" % LOG_TAB)
+    k = (week_monday(week) - week_monday(epoch)).days // 7
+    if k < 0:
+        raise ValueError("week %s is before knowledge_check.epoch_week %s" % (week, epoch))
+    return 2 + k
+
+
+def make_plan(config_path, state_dir, run_dir, week, deliver, attempt=1, at=None, accepted=None, skill_dir=None, rehearse=False):
+    config = load_json(config_path)
+    skill_dir = skill_dir or os.path.dirname(HERE)
+    anchors = parse_anchors(read(os.path.join(skill_dir, "references", "knowledge-check.md")))
+    calls = build_calls(config, anchors)
+    if deliver:
+        if is_placeholder(((config.get("sources") or {}).get("move_log") or {}).get("id")):
+            raise ValueError("sources.move_log.id is not set in the config: the check logs its row there")
+        log_row_number(config, week)
+    py = 'python3 "%s"' % os.path.join(HERE, "knowledge_check.py")
+    bash = ['%s compare --run "%s" --session' % (py, run_dir)]
+    if deliver:
+        bash.append('%s receipt --run "%s"' % (py, run_dir))
+    # The session's own allow list names the tool loader and nothing else. A planned call runs because
+    # the guard says so, call by call; when the guard cannot run, `dontAsk` denies the call.
+    return {"version": 1, "week": week, "deliver": bool(deliver), "rehearse": bool(deliver and rehearse), "attempt": attempt, "at": at,
+            "config_path": config_path, "accepted_path": accepted or expand(default_accepted()),
+            "state_dir": state_dir, "skill_dir": skill_dir, "run_dir": run_dir,
+            "calls": calls, "bash": bash, "allowed_tools": list(kh.ALWAYS)}
+
+
+def prune_runs(state_dir, keep, spare):
+    """Run folders hold the text of private documents: only the newest few stay on disk."""
+    runs = os.path.join(state_dir, "runs")
+    names = sorted(n for n in os.listdir(runs) if os.path.isdir(os.path.join(runs, n))) if os.path.isdir(runs) else []
+    for n in names[:-keep] if keep > 0 else names:
+        path = os.path.join(runs, n)
+        if os.path.abspath(path) != os.path.abspath(spare):
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def prompt_text(plan):
+    lines = [
+        "You are the hands of an unattended check (zynkr-gm learn, week %s). A script is the judge; you only make the calls it lists, exactly as written." % plan["week"],
+        "A hook saves every result and refuses any call that is not on the list. So: do not read, summarise or act on what a call returns; do not try another way when a call is refused or fails, go on to the next one; ask nothing.",
+        "",
+        "STEP 1. Make these %d calls, each once, with exactly these arguments. Order does not matter and several at a time is fine." % len(plan["calls"]),
+    ]
+    for i, c in enumerate(plan["calls"], 1):
+        lines.append("%d. %s %s" % (i, c["tool"], json.dumps(c["args"], ensure_ascii=False)))
+    lines += ["",
+              "STEP 2. Run exactly this command, then do what its output says and nothing more:",
+              plan["bash"][0],
+              "",
+              "STEP 3. End your answer with the last line that command, or the command it names, printed."]
+    return "\n".join(lines)
+
+
+# ── reading what the hook saved ─────────────────────────────────────────────
+def gw_text(resp):
+    """The text of a google-workspace result as saved: JSON text {"result": …}, blocks, or text."""
+    if isinstance(resp, str):
+        s = resp.strip()
+        if s[:1] in "{[":
+            try:
+                resp = json.loads(s)
+            except ValueError:
+                return resp
+        else:
+            return resp
+    if isinstance(resp, list):
+        return "\n".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in resp)
+    if isinstance(resp, dict):
+        for k in ("result", "text", "content"):
+            if isinstance(resp.get(k), str):
+                return resp[k]
+            if isinstance(resp.get(k), list):
+                return gw_text(resp[k])
+    raise ValueError("no text in the saved result")
+
+
+def json_obj(resp):
+    obj = json.loads(resp) if isinstance(resp, str) else resp
+    if not isinstance(obj, dict):
+        raise ValueError("not a JSON object")
+    return obj
+
+
+def parse_meta(text):
+    got = {}
+    for line in text.splitlines():
+        m = re.match(r"^(File|Type|Modified|Trashed): ?(.*)$", line)
+        if m and m.group(1) not in got:
+            got[m.group(1)] = m.group(2).strip()
+    if "File" not in got or "Type" not in got:
+        raise ValueError("no File / Type line")
+    return {"name": got["File"], "mime": got["Type"], "trashed": got.get("Trashed", "").lower() == "true",
+            "modified": got.get("Modified", "")}
+
+
+def parse_sheet_info(text):
+    tabs = re.findall(r'^\s*- "(.*)" \(ID: \d+\)', text, re.M)
+    if not text.startswith("Spreadsheet:") or not tabs:
+        raise ValueError("no tab list")
+    return tabs
+
+
+def parse_doc_tabs(text):
+    i = text.find("{")
+    if i < 0:
+        raise ValueError("no structure in the result")
+    obj, _ = json.JSONDecoder().raw_decode(text[i:])
+    names = []
+
+    def walk(tabs):
+        for t in tabs or []:
+            if isinstance(t, dict):
+                if t.get("title"):
+                    names.append(t["title"])
+                walk(t.get("child_tabs") or t.get("children"))
+
+    if not isinstance(obj.get("tabs"), list):
+        raise ValueError("no tabs in the result")
+    walk(obj["tabs"])
+    return names
+
+
+ITEM = re.compile(r'^- Name: "(.*)" \(ID: ([\w-]+), Type: ([^,)]+)', re.M)
+
+
+EMPTY_FOLDER = ("the folder's listing came back empty, and Drive can hand back an empty first page. "
+                "If the folder really is empty, take it out of the config")
+
+
+def parse_folder(text):
+    """A watched folder's items. An empty listing is not read as an empty folder: the config watches a
+    folder because it holds things, and Drive may answer with an empty page and a token for the rest."""
+    if re.match(r"No (items|files) found", text):
+        raise ValueError(EMPTY_FOLDER)
+    m = re.match(r"Found (\d+) items? in folder", text)
+    if not m:
+        raise ValueError("not a folder listing")
+    items = [{"name": a, "id": b, "mime": c} for a, b, c in ITEM.findall(text)]
+    if len(items) != int(m.group(1)):
+        raise ValueError("the listing says %s items and %d were read" % (m.group(1), len(items)))
+    # Drive may hand back a short page with a token for the rest; the tool prints it as `nextPageToken: …`
+    if len(items) >= FOLDER_PAGE or re.search(r"next_?page_?token|page[_ ]token", text, re.I):
+        raise ValueError("the folder's listing came in pages and only the first was read")
+    if not items:
+        raise ValueError(EMPTY_FOLDER)
+    return items
+
+
+ROW = re.compile(r"^Row\s+\d+: (\[.*\])\s*$")
+
+
+def parse_rows(text):
+    """read_sheet_values text → rows of strings. Raises when the tool cut the read, or when the rows
+    read are not as many as the tool says it returned: a row this cannot read is not a row left out."""
+    if re.match(r"No data found", text):
+        return []
+    said = re.match(r"Successfully read (\d+) rows", text)
+    if not said:
+        raise ValueError("not a sheet read")
+    if re.search(r"^\.\.\. and \d+ more rows", text, re.M):
+        raise ValueError("the tool cut the read at %d rows" % ROW_CHUNK)
+    rows = []
+    for line in text.split("\n")[1:]:
+        m = ROW.match(line)
+        if m:
+            rows.append([str(c) for c in ast.literal_eval(m.group(1))])
+    if len(rows) != int(said.group(1)):
+        raise ValueError("the read says %s rows and %d were read" % (said.group(1), len(rows)))
+    return rows
+
+
+HEADING = re.compile(r"^(#{1,6})\s+(.*\S)\s*$")
+
+
+def clean_md(s):
+    s = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", s)
+    s = html.unescape(re.sub(r"\\([^\w\s])", r"\1", s))
+    return " ".join(s.replace("*", "").replace("`", "").split())
+
+
+def headings(md):
+    out = []
+    for line in md.split("\n"):
+        m = HEADING.match(line)
+        if m:
+            out.append((len(m.group(1)), clean_md(m.group(2))))
+    return out
+
+
+DATE = re.compile(r"(?<!\d)(20\d\d)-(\d\d)-(\d\d)(?!\d)")
+
+
+def date_in(s):
+    m = DATE.search(s or "")
+    try:
+        return dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+    except ValueError:
+        return None
+
+
+def period_in(s):
+    """(year, half) a text names — 'H2 2026', '2027 H1' — or None."""
+    m = re.search(r"(?<![A-Za-z0-9])H([12])\s*(20\d\d)(?!\d)", s or "")
+    if m:
+        return int(m.group(2)), int(m.group(1))
+    m = re.search(r"(?<!\d)(20\d\d)\s*H([12])(?![A-Za-z0-9])", s or "")
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def extract_block(md, marker):
+    """The block a marker names: a heading's section, or a list item with its nested lines.
+    A marker may also sit in a contents line, so the fullest match is the block."""
+    lines, best = md.split("\n"), None
+    for i, line in enumerate(lines):
+        if marker not in line and marker not in clean_md(line):
+            continue
+        m = HEADING.match(line)
+        j = i + 1
+        if m:
+            while j < len(lines):
+                m2 = HEADING.match(lines[j])
+                if m2 and len(m2.group(1)) <= len(m.group(1)):
+                    break
+                j += 1
+        else:
+            indent = len(line) - len(line.lstrip(" \t"))
+            while j < len(lines):
+                if lines[j].strip() and len(lines[j]) - len(lines[j].lstrip(" \t")) <= indent:
+                    break
+                j += 1
+        block = "\n".join(x.rstrip() for x in lines[i:j]).strip()
+        if best is None or len(block) > len(best):
+            best = block
+    return best
+
+
+def md_table(md, first_header):
+    """Rows (lists of cells) of the markdown table whose header starts with `first_header`."""
+    rows, inside = [], False
+    for line in md.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.startswith("|") else None
+        if cells and not inside:
+            inside = cells[0] == first_header
+            continue
+        if inside:
+            if cells is None:
+                break
+            if not set("".join(cells)) <= set("-: "):
+                rows.append(cells)
+    return rows
+
+
+def kpi_keys(pairs):
+    keys = set()
+    for tracker, metric in pairs:
+        nums = re.findall(r"\d+\.\d+", tracker or "")
+        if nums:
+            keys.update(nums)
+            continue
+        m = re.search(r"[A-Za-z]{3,}", metric or "")
+        if m:
+            keys.add("word:" + m.group(0).lower())
+    return keys
+
+
+SLUG = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+"
+
+
+def seed_names(md):
+    """Skill names in the seed table's instrument column: (certain, likely, wildcards)."""
+    ticked, bare, wild = set(), set(), set()
+    for cells in md_table(md, "LOB"):
+        if len(cells) < 3:
+            continue
+        cell = cells[2]
+        wild.update(re.findall(r"(?<![\w-])([a-z][a-z0-9-]*)-\*", cell))
+        cell = re.sub(r"[a-z][a-z0-9-]*-\*", " ", cell)
+        ticked.update(re.findall(r"`(%s)`" % SLUG, cell))
+        ticked.update(re.findall(r"\*\*(%s)\*\*" % SLUG, cell))
+        bare.update(re.findall(r"(?<![\w`*-])(%s)(?![\w`*-])" % SLUG, cell))
+    return ticked, bare - ticked, wild
+
+
+def short_err(err):
+    s = re.sub(r"https?://\S+", "<url>", str(err or ""))
+    m = re.search(r"HttpError (\d{3})", s)
+    q = re.search(r'returned "([^"]{1,120})"', s)
+    if m:
+        return "%s%s" % (m.group(1), (" " + q.group(1)) if q else "")
+    return " ".join(s.split())[:140]
+
+
+def is_permanent(err):
+    """True when Google itself says the source is gone or closed to this account: a 404, or a 403
+    whose own message is about access to the file. Any other 403 (a rate limit, a daily limit, a
+    quota, an API that is switched off, a missing scope) says nothing about the source, so that read
+    is not checked. Only the status and the message Google returned are read: the tool's own name is
+    in every error text (`… in get_drive_file_permissions: …`), so a word such as `permission`
+    outside that message says nothing."""
+    s = str(err or "")
+    m = re.search(r"HttpError (\d{3})", s)
+    if not m:
+        return False
+    if m.group(1) == "404":
+        return True
+    said = re.search(r'returned "([^"]*)"', s)
+    return (m.group(1) == "403" and bool(said) and bool(re.search(r"permission|forbidden|not authori[sz]ed|access denied", said.group(1), re.I))
+            and not re.search(r"limit|quota|scope", said.group(1), re.I))
+
+
+def past_the_grid(err):
+    """Sheets refuses a range that starts below the sheet's last row. That says where the tab ends."""
+    return bool(re.search(r"exceeds grid limits", str(err or ""), re.I))
+
+
+def year_hint(name, horizon):
+    years = sorted({int(y) for y in re.findall(r"(?<!\d)(20\d\d)(?!\d)", name or "")})
+    late = [y for y in years if y > horizon]
+    return " It names %s, later than the period the skill is set for." % late[-1] if late else ""
+
+
+# ── the routine prompt against a fresh render ───────────────────────────────
+SENTINELS = {"today": ("@@KC-DATE@@", r"\d{4}-\d{2}-\d{2}"), "today_tpe": ("@@KC-DATE@@", r"\d{4}-\d{2}-\d{2}"),
+             "now_tpe": ("@@KC-NOW@@", r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\+08:00"), "iso_week": ("@@KC-WEEK@@", r"\d{4}-W\d{2}")}
+
+
+def line_pattern(s):
+    p = re.escape(s)
+    for token, rx in set(SENTINELS.values()):
+        p = p.replace(re.escape(token), rx)
+    return p
+
+
+def compare_prompt(template, config, live):
+    """(same?, detail, missing placeholders). Render dates are free to differ."""
+    builtin_free = {k: v for k, v in config.items() if k not in SENTINELS}
+    text, missing = rrp.render(template, builtin_free, extra={k: v[0] for k, v in SENTINELS.items()})
+    if missing:
+        return None, "", missing
+    want, got = text.rstrip().split("\n"), (live or "").replace("\r\n", "\n").rstrip().split("\n")
+    fixed = [got[i] if i < len(got) and re.fullmatch(line_pattern(w), got[i]) else w for i, w in enumerate(want)]
+    if fixed == got:
+        return True, "", []
+    first = next((i for i in range(min(len(fixed), len(got))) if fixed[i] != got[i]), min(len(fixed), len(got)))
+    step = next((want[i] for i in range(min(first, len(want) - 1), -1, -1) if want[i].startswith("===")), "the opening")
+    changed = sum(1 for d in difflib.ndiff(fixed, got) if d[:1] in "+-")
+    detail = "%d line(s) differ, the first at line %d, under `%s` (a fresh render has %d lines, the routine %d)" % (
+        changed, first + 1, step.strip("= ").strip(), len(want), len(got))
+    return False, detail, []
+
+
+# ── the checks ──────────────────────────────────────────────────────────────
+class Run:
+    def __init__(self, run_dir):
+        self.dir = run_dir
+        self.plan = load_json(os.path.join(run_dir, "plan.json"))
+        self.config = load_json(self.plan["config_path"])
+        self.skill = self.plan["skill_dir"]
+        self.anchors = parse_anchors(self.ref("knowledge-check.md"))
+        self.sources = walk_sources(self.config)
+        self.findings, self.unverified, self.bad_sources = [], [], set()
+        self.now = now_in(self.config, self.plan.get("at"))
+        self.noted = {}
+        try:
+            for line in read(os.path.join(run_dir, "capture.log")).splitlines():
+                p = line.split()
+                if len(p) >= 3:
+                    self.noted[p[0]] = p[2]
+        except OSError:
+            pass
+
+    def ref(self, name):
+        return read(os.path.join(self.skill, "references", name))
+
+    def src(self, key):
+        return next((s for s in self.sources if s["key"] == key), None)
+
+    def calls(self, probe, source=None):
+        return [c for c in self.plan["calls"] if c["probe"] == probe and (source is None or c["source"] == source)]
+
+    def call_of(self, probe, s):
+        """The planned call that reads source `s` for `probe`. Two keys may point at one file: they share the call."""
+        return next((c for c in self.plan["calls"] if c["probe"] == probe and s["id"] in c["args"].values()), None)
+
+    def state(self, call):
+        """('ok', response) · ('fail', error) · ('missing', why)"""
+        path = os.path.join(self.dir, "results", call["id"] + ".json")
+        if not os.path.exists(path):
+            return "missing", "the call was not made, or its result was not saved"
+        try:
+            saved = load_json(path)
+        except ValueError:
+            return "missing", "the saved result cannot be read"
+        text = kh.canonical(saved.get("response")) if saved.get("ok") else str(saved.get("error"))
+        if self.noted.get(call["id"]) != kh.sha(text):
+            return "missing", "the saved result does not match what the hook noted"
+        return ("ok", saved.get("response")) if saved.get("ok") else ("fail", saved.get("error") or "")
+
+    def skip(self, call, why):
+        if any(u["call"] == call["id"] for u in self.unverified):
+            return
+        self.unverified.append({"call": call["id"], "probe": call["probe"], "source": call["source"], "why": clean(why)[:200]})
+
+    def parsed(self, call, parser, text=True):
+        """The parsed result of a call, or None after noting why it could not be checked."""
+        st, val = self.state(call)
+        if st == "missing":
+            self.skip(call, val)
+            return None
+        if st == "fail":
+            if not (is_permanent(val) and call["source"] in self.bad_sources):
+                self.skip(call, "the read failed: " + short_err(val))
+            return None
+        try:
+            return parser(gw_text(val) if text else val)
+        except (ValueError, SyntaxError, KeyError, TypeError) as e:
+            self.skip(call, "the result has an unexpected shape: %s" % e)
+            return None
+
+    def add(self, code, source, subject, text, fix, live=None, group=None, short=None, watch=False):
+        self.findings.append({"code": code, "class": CODES[code], "key": "%s:%s:%s" % (code, source, subject),
+                              "source": source, "subject": subject, "text": clean(text), "fix": clean(fix),
+                              "sig": kh.sha(str(subject if live is None else live))[:16], "status": "drift",
+                              "group": clean(group) if group else None, "short": clean(short) if short else None,
+                              "watch": bool(watch)})
+
+
+def check_sources(r):
+    for s in r.sources:
+        call = r.call_of("meta", s)
+        if not call:
+            continue
+        st, val = r.state(call)
+        name = "`sources.%s`" % s["key"]
+        if st == "fail" and is_permanent(val):
+            r.bad_sources.add(s["key"])
+            r.add("SRC_UNREADABLE", s["key"], "", "%s cannot be read (%s)." % (name, short_err(val)),
+                  "Point `sources.%s.id` in %s at the live file. If the skill no longer reads it, remove the key." % (s["key"], CONFIG_FILE))
+            continue
+        meta = r.parsed(call, parse_meta)
+        if meta is None:
+            continue
+        s["live_name"] = meta["name"]
+        if meta["trashed"]:
+            r.add("SRC_TRASHED", s["key"], "", "%s is in the Drive bin: `%s`." % (name, meta["name"]),
+                  "Restore it, or point `sources.%s.id` at what replaced it. Drive empties the bin after 30 days." % s["key"])
+        kind = MIME_KIND.get(meta["mime"])
+        if s["kind"] and kind != s["kind"]:
+            r.add("SRC_TYPE", s["key"], "", "%s is a %s (`%s`); the config says %s." % (name, kind or "file of another kind", meta["mime"], s["kind"]),
+                  "Check that `sources.%s.id` is the file you mean. The skill reads it as a %s." % (s["key"], s["kind"]))
+        if not is_placeholder(s["title"]) and fold(meta["name"]) != fold(s["title"]):
+            r.add("SRC_TITLE", s["key"], "", "%s was renamed: `%s` → `%s`.%s" % (name, s["title"], meta["name"], year_hint(meta["name"], r.horizon)),
+                  "If it is still the same file, set `sources.%s.title` to the new name. If the rename marks a new period, the skill may need the new period's file." % s["key"],
+                  live=meta["name"])
+
+
+def check_tabs(r):
+    named_by_id, reported = {}, set()
+    for s in r.sources:
+        names = named_by_id.setdefault(s["id"], set())
+        names.update(s["tabs"].values())
+        names.update(texts_of(r.anchors, s["key"], ("tab",)))
+        if s["key"] == "move_log":
+            names.add(LOG_TAB)
+    for s in r.sources:
+        probe, parser, what = ("tabs", parse_sheet_info, "Sheet") if s["kind"] == "sheet" else ("doctabs", parse_doc_tabs, "Doc")
+        call = r.call_of(probe, s)
+        if not call:
+            continue
+        live = r.parsed(call, parser)
+        if live is None:
+            continue
+        named = dict(s["tabs"])
+        for t in texts_of(r.anchors, s["key"], ("tab",)):
+            named["skill:" + t] = t
+        # A tab's name is compared as it is written: a range read asks for the tab by that exact name.
+        live_names, known = set(live), set(named_by_id[s["id"]])
+        for label, tab in sorted(named.items()):
+            if tab not in live_names:
+                where = "the skill's reference files" if label.startswith("skill:") else "`sources.%s.%s`" % (s["key"], label)
+                r.add("TAB_MISSING", s["key"], tab, "The %s `sources.%s` has no tab %s, which %s names." % (what, s["key"], tick(tab), where),
+                      "If the tab was renamed, put the new name where the old one is named. If it moved to another file, point the source at that file.")
+        if s["key"] == "move_log":
+            r.log_tab = LOG_TAB in live
+        for tab in live:
+            if tab in known or (s["id"], tab) in reported:
+                continue
+            reported.add((s["id"], tab))
+            r.add("TAB_NEW", s["key"], tab, "The %s `sources.%s` has a tab the skill does not know: %s.%s" % (what, s["key"], tick(tab), year_hint(tab, r.horizon)),
+                  "If the brief should read it, name it in the config and the reference files. If not, accept it.",
+                  group="Tabs the skill does not know in `sources.%s`" % s["key"], short=brief_name(tab))
+
+
+def check_blocks(r):
+    for s in r.sources:
+        call = r.call_of("doc", s) if s["kind"] == "doc" and anchors_for(r.anchors, s["key"], ("pin", "watch")) else None
+        if not call:
+            continue
+        md = r.parsed(call, lambda t: t)
+        if md is None:
+            continue
+        heads = headings(md)
+        pins = texts_of(r.anchors, s["key"], ("pin",))
+        known = [t.casefold() for t in pins + texts_of(r.anchors, s["key"], ("also",))]
+        for pin in pins:
+            hit = next((h for h in heads if pin.casefold() in h[1].casefold()), None)
+            if not hit:
+                r.add("BLOCK_MISSING", s["key"], pin, "`sources.%s` has no heading `%s`, the block the brief reads." % (s["key"], pin),
+                      "Find what replaced it in the Doc, then change the block's name in the pinned-block table, `source-map.md` and `routine-prompt.tmpl` (a skill change), and re-render the routine.")
+                continue
+            d0, p0 = date_in(hit[1]), period_in(hit[1])
+            for lvl, text in heads:
+                if lvl > 3 or text == hit[1] or any(k in text.casefold() for k in known):
+                    continue
+                d1, p1 = date_in(text), period_in(text)
+                if (d0 and d1 and d1 > d0) or (p0 and p1 and p1 > p0):
+                    r.add("BLOCK_NEWER", s["key"], text[:90], "`sources.%s` has a dated block newer than the one the brief reads (`%s`): `%s`." % (s["key"], pin, text[:90]),
+                          "If the new block replaces the old one, pin it instead (the pinned-block table, `source-map.md`, `routine-prompt.tmpl`), then re-render the routine. If both stand, add it to the table as `also`, or accept it.",
+                          group="Dated blocks in `sources.%s` newer than the pinned `%s`" % (s["key"], pin), short=text[:90])
+        for marker in texts_of(r.anchors, s["key"], ("watch",)):
+            block = extract_block(md, marker)
+            if block is None:
+                r.add("BLOCK_MISSING", s["key"], marker, "`sources.%s` no longer has the block `%s`, which the skill's files copy from." % (s["key"], marker),
+                      "Find where that content went, then bring the skill's copy in line (`source-map.md`) and update the pinned-block table.")
+                continue
+            version = next((clean(x)[:60] for x in md.split("\n") if x.strip().startswith(("版本", "Version"))), "")
+            r.add("BLOCK_CHANGED", s["key"], marker, "`sources.%s` → `%s` (%d lines%s)." % (s["key"], marker, len(block.split("\n")), ", " + version if version else ""),
+                  "Read the block against the skill's copy in `source-map.md`. Bring the copy in line if it differs (a skill change), then accept the block as read.",
+                  live=kh.sha(block), watch=True)
+
+
+def check_folders(r):
+    ids = {s["id"] for s in r.sources}
+    names = {fold(n) for s in r.sources for n in (s.get("title"), s.get("live_name")) if n}
+    for s in r.sources:
+        call = r.call_of("folder", s) if s["kind"] == "folder" and anchors_for(r.anchors, s["key"], ("list",)) else None
+        if not call:
+            continue
+        items = r.parsed(call, parse_folder)
+        for it in items or []:
+            if it["id"] in ids or fold(it["name"]) in names:
+                continue
+            kind, hint = MIME_KIND.get(it["mime"], "file"), year_hint(it["name"], r.horizon)
+            group = "Items in `sources.%s` that name a later period than the skill is set for" if hint else "Items in `sources.%s` the config does not point at"
+            r.add("FOLDER_NEW", s["key"], it["id"], "`sources.%s` holds a %s the config does not point at: `%s`.%s" % (s["key"], kind, it["name"], hint),
+                  "If the brief should read it, add it to the config under a role key. If not, accept it.",
+                  live=it["name"], group=group % s["key"], short=it["name"])
+
+
+def read_tab(r, probe, source):
+    """A tab's rows by their place in the sheet, from every chunk the plan lists; None after noting
+    why the tab could not be read whole.
+
+    Sheets leaves a range's empty last rows out, so a chunk that comes back short says nothing about
+    the rows below it: every chunk is read, and a short one is filled out. Only two things end a tab:
+    a range that starts below the sheet's last row (Sheets refuses it), and the look past `max_rows`
+    coming back empty. Rows in that look mean the tab is longer than the check reads."""
+    rows = []
+    for call in sorted(r.calls(probe, source), key=lambda c: c.get("part", 0)):
+        part_no = call.get("part", 0)
+        st, val = r.state(call)
+        if part_no > 0 and st == "fail" and past_the_grid(val):
+            continue                         # below the sheet's last row: nothing is there
+        part = r.parsed(call, parse_rows)
+        if part is None:
+            return None
+        if call.get("past"):
+            if any(c.strip() for row in part for c in row):
+                r.skip(call, "the tab has more rows than `sources.%s.max_rows`: raise it" % source)
+                return None
+            continue
+        rows += [[] for _ in range(part_no * ROW_CHUNK - len(rows))]
+        rows += part
+    return rows
+
+
+def check_tracker(r):
+    s = r.src("main_tracker")
+    if not s or not r.calls("tracker"):
+        return
+    rows = read_tab(r, "tracker", "main_tracker")
+    if rows is None:
+        return
+    if not rows:
+        r.skip(r.calls("tracker")[0], "the tracker tab returned no rows")
+        return
+    # The brief finds a column by reading the header, so a header is compared with its spacing folded.
+    # What is printed is the header as the sheet writes it.
+    header = [clean(c) for c in rows[0]]
+    want = [clean(c) for c in s["raw"].get("columns") or []]
+    col = clean(s["raw"].get("status_column") or "狀態")
+    if (want and header[:len(want)] != want) or col not in header:
+        r.add("HEADER_CHANGED", s["key"], "", "The tracker's header row changed. It reads: %s.%s" % (
+                  " · ".join(show(c) for c in rows[0]), SPELLED_LIST if any(odd_spacing(c) for c in rows[0]) else ""),
+              "The brief finds its columns by these names. Put the old names back, or update `sources.main_tracker.columns` and the header list in `routine-prompt.tmpl`, then re-render the routine.",
+              live="|".join(header))
+    if col not in header:
+        return
+    i, vocab, seen = header.index(col), s["raw"].get("status_vocab") or [], {}
+    for row in rows[1:]:
+        v = row[i].strip() if len(row) > i else ""
+        if v and v not in vocab:
+            seen[v] = seen.get(v, 0) + 1
+    for v, n in sorted(seen.items()):
+        r.add("STATUS_UNKNOWN", s["key"], v, "%s %s is on %d tracker row(s) and is not in `status_vocab`." % (col, tick(v), n),
+              "If it is a typing slip, ask the row's owner to correct the cell. If it is a new status, add it to `status_vocab`, to `KNOWN_STATUSES` in `derive_state.py` and to the routine prompt together.")
+
+
+def check_kpi(r):
+    s = r.src("okr_kpi_tracker")
+    if not s or not r.calls("kpi"):
+        return
+    rows = read_tab(r, "kpi", "okr_kpi_tracker")
+    if rows is None:
+        return
+    head = next((i for i, row in enumerate(rows) if "Metric" in row and "Tracker #" in row), None)
+    if head is None:
+        r.skip(r.calls("kpi")[0], "no header row with `Metric` and `Tracker #` on the KPI tab")
+        return
+    ti, mi = rows[head].index("Tracker #"), rows[head].index("Metric")
+    live = kpi_keys((row[ti] if len(row) > ti else "", row[mi]) for row in rows[head + 1:] if len(row) > mi and row[mi].strip())
+    mapped = kpi_keys((c[0], c[1]) for c in md_table(r.ref("kpi-map.md"), "Tracker #") if len(c) > 1)
+    show = lambda k: k[5:] + " (a row with no tracker number)" if k.startswith("word:") else k  # noqa: E731
+    for k in sorted(live - mapped):
+        r.add("KPI_UNMAPPED", s["key"], k, "The KPI Dashboard has a row for %s that `kpi-map.md` does not." % show(k),
+              "Add the row to `kpi-map.md` with its class and where its Actual comes from (a skill change), or accept it.",
+              group="KPI Dashboard rows `kpi-map.md` lacks", short=show(k))
+    for k in sorted(mapped - live):
+        r.add("KPI_GONE", s["key"], k, "`kpi-map.md` maps %s, and the KPI Dashboard no longer has that row." % show(k),
+              "Remove the row from `kpi-map.md` (a skill change), or accept it if the dashboard is the one that is behind.",
+              group="`kpi-map.md` rows the KPI Dashboard lacks", short=show(k))
+
+
+def check_seed(r):
+    call = next(iter(r.calls("atlas")), None)
+    if not call:
+        return
+    obj = r.parsed(call, json_obj, text=False)
+    if obj is None:
+        return
+    if obj.get("truncated") or not isinstance(obj.get("artifacts"), list):
+        r.skip(call, "Atlas cut the list short")
+        return
+    slugs = {a.get("slug") for a in obj["artifacts"]} | {a.get("name") for a in obj["artifacts"]}
+    slugs.discard(None)
+    families = {x.split("-")[0] for x in slugs}
+    ticked, bare, wild = seed_names(r.ref("lob-skills-seed.md"))
+    gone = {n for n in ticked if n not in slugs} | {n for n in bare if n not in slugs and n.split("-")[0] in families}
+    gone |= {w + "-*" for w in wild if not any(x.startswith(w + "-") for x in slugs)}
+    for n in sorted(gone):
+        r.add("SEED_SKILL_GONE", "atlas", n, "`lob-skills-seed.md` names `%s`, which Atlas does not list." % n,
+              "If the skill was renamed or retired, correct the row in `lob-skills-seed.md` (a skill change). If the word is not a skill name, accept it.",
+              group="Names in `lob-skills-seed.md` that Atlas does not list", short=n)
+
+
+def check_routine(r):
+    template = r.ref("routine-prompt.tmpl")
+    _, _, missing = compare_prompt(template, r.config, "")
+    for k in missing:
+        r.add("CFG_PLACEHOLDER", "config", k, "The config has no `%s`, which the routine prompt needs. It cannot be rendered." % k,
+              "Add `%s` to %s (see `config.example.json`)." % (k, CONFIG_FILE))
+    call = next(iter(r.calls("routine")), None)
+    if not call:
+        return
+
+    def trigger(resp):
+        obj = json_obj(resp)
+        if obj.get("status") != 200:
+            raise ValueError("the routine read answered %s" % obj.get("status"))
+        t = json_obj(obj.get("json")).get("trigger")
+        if not isinstance(t, dict) or not isinstance((t.get("derived_state") or {}).get("prompt"), str):
+            raise ValueError("no prompt in the routine")
+        return t
+
+    t = r.parsed(call, trigger, text=False)
+    if t is None:
+        return
+    if t.get("enabled") is False:
+        r.add("ROUTINE_OFF", "routine", "", "The Monday routine is switched off, so no brief will be sent.",
+              "Switch it on in claude.ai, or say why it is off.")
+    if missing:
+        return
+    same, detail, _ = compare_prompt(template, r.config, t["derived_state"]["prompt"])
+    if not same:
+        r.add("ROUTINE_PROMPT", "routine", "", "The Monday routine's prompt is not what the skill and the config render today: %s." % detail,
+              "Re-render it and update the routine with the result: `python3 scripts/render_routine_prompt.py --config %s --template references/routine-prompt.tmpl --out <file>` (SKILL.md → Unattended)." % CONFIG_FILE)
+
+
+def check_config(r):
+    example = json.loads(r.ref("config.example.json"))
+    ex_src, src = example.get("sources") or {}, r.config.get("sources") or {}
+    unknown = [k for k in r.config if not note_key(k) and k not in example]
+    for k, v in src.items():
+        if note_key(k):
+            continue
+        if k not in ex_src:
+            unknown.append("sources." + k)
+        elif isinstance(v, dict) and "id" not in v and isinstance(ex_src[k], dict) and "id" not in ex_src[k]:
+            # a container, such as plan_docs: its children are the keys. An `_archived` child is a kept pointer.
+            unknown += ["sources.%s.%s" % (k, c) for c in v if not note_key(c) and not c.endswith("_archived") and c not in ex_src[k]]
+    for k in sorted(unknown):
+        r.add("CFG_KEY_UNKNOWN", "config", k, "The config has `%s`, which the skill does not read." % k,
+              "Remove it from %s if it is left over from an earlier version. If you keep it on purpose, accept it." % CONFIG_FILE,
+              group="Config keys the skill does not read", short=k)
+
+
+def check_dates(r):
+    today = r.now.date()
+    warn = int((r.config.get("knowledge_check") or {}).get("warn_days", 45))
+    for k, v in sorted((r.config.get("constraints") or {}).items()):
+        d = date_in(v) if k.endswith("_end") and isinstance(v, str) else None
+        if not d:
+            continue
+        days = (d - today).days
+        if days < 0:
+            r.add("DATE_PASSED", "constraints", k, "`constraints.%s` (%s) passed %d days ago. The brief still counts to it." % (k, v, -days),
+                  "Set the next period's end date in %s and re-render the routine. If the brief should keep this date, accept it." % CONFIG_FILE, live=v)
+        elif days <= warn:
+            bucket = min(b for b in (7, 14, 30, warn) if days <= b)
+            r.add("DATE_NEAR", "constraints", k, "`constraints.%s` (%s) is %d days away. The blocks, tabs and dates the skill pins belong to the period that ends then." % (k, v, days),
+                  "Plan the switch to the next period: its tracker tab, its alignment blocks and its end dates. Then update the config and the pinned-block table. Accept this to hear of it again closer to the date.",
+                  live="%s:%d" % (v, bucket))
+
+
+def horizon_of(config, today):
+    years = [d.year for d in (date_in(v) for k, v in (config.get("constraints") or {}).items() if k.endswith("_end") and isinstance(v, str)) if d]
+    return max(years) if years else today.year
+
+
+def judge(run_dir):
+    """Run every check. Returns (run, counts)."""
+    r = Run(run_dir)
+    r.horizon = horizon_of(r.config, r.now.date())
+    r.log_tab = None
+    for check in (check_sources, check_tabs, check_blocks, check_folders, check_tracker, check_kpi, check_seed,
+                  check_routine, check_config, check_dates):
+        check(r)
+    try:
+        accepted = load_json(r.plan["accepted_path"]).get("accepted") or {}
+    except (OSError, ValueError):
+        accepted = {}
+    for f in r.findings:
+        a = accepted.get(f["key"])
+        if f["watch"]:                    # a watched block is known by its text: say whether it was read before
+            f["text"] = ("A watched block changed since you accepted it on %s: %s" % (a.get("accepted_at", "an earlier date"), f["text"])) if a \
+                else "A watched block has not been read against the skill's copy yet: %s" % f["text"]
+        if a and f["class"] == "review" and a.get("sig") == f["sig"]:
+            f["status"] = "accepted"
+    order = list(CODES)
+    hinted = lambda f: 0 if "later than the period" in f["text"] else 1  # noqa: E731
+    r.findings.sort(key=lambda f: (f["status"] != "drift", f["class"] != "fix", hinted(f), order.index(f["code"]), f["source"], f["subject"]))
+    n = 0
+    for f in r.findings:
+        if f["status"] == "drift":
+            n += 1
+            f["n"] = n
+    return r, counts_of(r)
+
+
+def counts_of(r):
+    c = {"to_fix": 0, "to_review": 0, "accepted": 0, "not_checked": len(r.unverified), "planned": len(r.plan["calls"])}
+    for f in r.findings:
+        if f["status"] == "accepted":
+            c["accepted"] += 1
+        else:
+            c["to_fix" if f["class"] == "fix" else "to_review"] += 1
+    c["result"] = "unverified" if c["not_checked"] else ("drift" if c["to_fix"] + c["to_review"] else "clean")
+    return c
+
+
+# ── the report ──────────────────────────────────────────────────────────────
+def span(ns):
+    """[2, 3, 4, 9] → '2–4, 9': the numbers a grouped line stands for, as `accept` takes them."""
+    out, ns = [], sorted(ns)
+    for n in ns:
+        if out and n == out[-1][1] + 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return ", ".join("%d" % a if a == b else "%d–%d" % (a, b) for a, b in out)
+
+
+def summary_line(c):
+    return "%s · to fix %d · to review %d · not checked %d · accepted earlier %d" % (
+        c["result"], c["to_fix"], c["to_review"], c["not_checked"], c["accepted"])
+
+
+def render_report(r, c, ran_at, compact=False):
+    """The report as text. compact = the mail: review items of one kind share a line."""
+    out = ["GM knowledge check · %s · ran %s UTC" % (r.plan["week"], ran_at), "Result: " + summary_line(c), ""]
+    drift = [f for f in r.findings if f["status"] == "drift"]
+    fixes = [f for f in drift if f["class"] == "fix"]
+    reviews = [f for f in drift if f["class"] == "review"]
+    if fixes:
+        out.append("TO FIX (%d): the brief reads something that is wrong now" % len(fixes))
+        for f in fixes:
+            out += ["%3d. %s" % (f["n"], f["text"]), "     Fix: " + f["fix"]]
+        out.append("")
+    if reviews:
+        out.append("TO REVIEW (%d): new or changed since you last looked. Fix it, or accept it." % len(reviews))
+        if compact:
+            groups, order = {}, []
+            for f in reviews:
+                g = f["group"] or f["key"]
+                if g not in groups:
+                    groups[g] = []
+                    order.append(g)
+                groups[g].append(f)
+            for g in order:
+                fs = groups[g]
+                if not fs[0]["group"] or len(fs) == 1:
+                    out += ["%3d. %s" % (fs[0]["n"], fs[0]["text"]), "     Fix: " + fs[0]["fix"]]
+                    continue
+                shown = " · ".join(x["short"] for x in fs[:8]) + (" (+%d more)" % (len(fs) - 8) if len(fs) > 8 else "")
+                out += ["%s. %s (%d): %s" % (span(x["n"] for x in fs), g, len(fs), shown), "     Fix: " + fs[0]["fix"]]
+        else:
+            for f in reviews:
+                out += ["%3d. %s" % (f["n"], f["text"]), "     Fix: " + f["fix"]]
+        out.append("")
+    if r.unverified:
+        out.append("NOT CHECKED (%d): a read failed or was not made. Unknown, not fine." % len(r.unverified))
+        rows = r.unverified[:10] if compact else r.unverified
+        out += ["   - %s · %s: %s" % (u["probe"], u["source"], u["why"]) for u in rows]
+        if len(rows) < len(r.unverified):
+            out.append("   - and %d more, in the report on the laptop" % (len(r.unverified) - len(rows)))
+        out.append("")
+    if not drift and not r.unverified:
+        out += ["Nothing drifted: every source the skill points at reads as the skill expects.", ""]
+    out.append("This check changed nothing. To act on it, open Claude Code and run /zynkr-gm learn: it shows %s, applies a config fix when you say so, and records what you accept." % (
+        "the full list, one finding a line" if compact else "this list"))
+    return "\n".join(kh.squash(x) if compact else x for x in out)
+
+
+def build_delivery(r, c, ran_at):
+    """What this run may write: the log row, its read-back, and one mail when there is something to say."""
+    cfg, week = r.config, r.plan["week"]
+    acct, sheet = cfg.get("google_account") or "", cfg["sources"]["move_log"]["id"]
+    n = log_row_number(cfg, week)
+    rng = "'%s'!A%d:H%d" % (LOG_TAB, n, n)
+    row = [week, ran_at.replace(" ", "T") + "Z", c["result"], str(c["to_fix"]), str(c["to_review"]), str(c["not_checked"]),
+           str(c["accepted"]), "%d/%d" % (c["planned"] - c["not_checked"], c["planned"])]
+    calls = [{"id": "write", "tool": kh.T_WRITE, "args": {"spreadsheet_id": sheet, "range_name": rng, "values": [row], "value_input_option": "RAW", "user_google_email": acct}},
+             {"id": "readback", "tool": T_ROWS, "args": {"spreadsheet_id": sheet, "range_name": rng, "user_google_email": acct}}]
+    mailed = kh.mail_noted(r.plan, r.dir)
+    mail = "none" if c["result"] == "clean" else ("earlier" if mailed else "due")
+    if mail == "due":
+        to = (cfg.get("knowledge_check") or {}).get("mail_to") or (cfg.get("recipients") or [acct])[0]
+        subject = "%s %s · %d to fix · %d to review" % (SUBJECT_PREFIX, week, c["to_fix"], c["to_review"])
+        if c["not_checked"]:
+            subject += " · %d not checked" % c["not_checked"]
+        calls.append({"id": "mail", "tool": kh.T_MAIL, "args": {"to": to, "subject": subject, "body": read(os.path.join(r.dir, "mail.txt")),
+                                                                "body_format": "plain", "include_signature": False, "user_google_email": acct}})
+    return {"week": week, "row": row, "range": rng, "mail": mail, "calls": calls}
+
+
+def cmd_compare(run_dir, session=False):
+    if session and not kh.guard_active(run_dir):
+        # The session's writes are safe only behind the guard. No line of its own in guard.log means
+        # this session runs without the hooks, so it gets no call to make.
+        plan = load_json(os.path.join(run_dir, "plan.json"))
+        kh.write_atomic(os.path.join(run_dir, "receipt.json"), json.dumps({"status": "fail", "week": plan["week"], "why": "the session ran without the check's hooks"}))
+        print("STOP: this session runs without the check's hooks, so nothing it read was saved and it must not write or send anything. Stop here.")
+        return 0
+    r, c = judge(run_dir)
+    count_file = os.path.join(run_dir, "compare.count")
+    passes = int(read(count_file)) + 1 if os.path.exists(count_file) else 1
+    kh.write_atomic(count_file, str(passes))
+    if session and r.unverified and passes == 1:
+        # one more try inside the session: a skipped call or a passing network error costs nothing to repeat
+        ids = {u["call"] for u in r.unverified}
+        print("REPEAT %d call(s) have no usable result. Make them again, exactly as written, then run the same command once more:" % len(ids))
+        for call in r.plan["calls"]:
+            if call["id"] in ids:
+                print("- %s %s" % (call["tool"], json.dumps(call["args"], ensure_ascii=False)))
+        return 0
+    ran_at = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M")
+    kh.write_atomic(os.path.join(run_dir, "findings.json"), json.dumps(
+        {"week": r.plan["week"], "ran_at_utc": ran_at, "counts": c, "findings": r.findings, "unverified": r.unverified}, ensure_ascii=False, indent=1))
+    kh.write_atomic(os.path.join(run_dir, "report.md"), render_report(r, c, ran_at))
+    mail = render_report(r, c, ran_at, compact=True)
+    kh.write_atomic(os.path.join(run_dir, "mail.txt"), mail)
+    print("RESULT " + summary_line(c))
+    code = {"clean": 0, "drift": 1, "unverified": 3}[c["result"]]
+    if not r.plan["deliver"]:
+        print("Report-only run: nothing is written and nothing is sent. The report is at %s" % os.path.join(run_dir, "report.md"))
+        if session:
+            print("Stop here. Your last line: KNOWLEDGE-CHECK week=%s result=%s report-only" % (r.plan["week"], c["result"]))
+        return 0 if session else code
+    if r.log_tab is not True and not r.plan.get("rehearse"):
+        why = "the move-log Sheet has no `%s` tab" % LOG_TAB if r.log_tab is False else "the move-log Sheet's tabs could not be read"
+        kh.write_atomic(os.path.join(run_dir, "receipt.json"), json.dumps({"status": "fail", "week": r.plan["week"], "why": "cannot deliver: " + why}))
+        print("CANNOT DELIVER: %s. Nothing was written and no mail was sent. Stop here." % why)
+        return 0 if session else code
+    d = build_delivery(r, c, ran_at)
+    kh.write_atomic(os.path.join(run_dir, "delivery.json"), json.dumps(d, ensure_ascii=False, indent=1))
+    if session:
+        if r.plan.get("rehearse"):
+            print("This is a rehearsal. The guard stops the row write and the mail once they match the plan, and the read-back then finds no row: both are expected. Make each call once and go on.")
+        print("Do the following in order, exactly as written, and nothing else:")
+        steps = {"write": "write the log row", "readback": "read the row back", "mail": "send the one mail (the body is the report: copy it character for character)"}
+        for i, call in enumerate(d["calls"], 1):
+            print("%d. To %s, call %s with exactly these arguments:" % (i, steps[call["id"]], call["tool"]))
+            print(json.dumps(call["args"], ensure_ascii=False))
+        print("%d. Run: %s" % (len(d["calls"]) + 1, r.plan["bash"][1]))
+        print("Then stop. Your last line is the line that command printed.")
+    return 0 if session else code
+
+
+def cmd_receipt(run_dir):
+    plan = load_json(os.path.join(run_dir, "plan.json"))
+    why, mail = "", "none"
+    try:
+        d = load_json(os.path.join(run_dir, "delivery.json"))
+        counts = load_json(os.path.join(run_dir, "findings.json"))["counts"]
+    except (OSError, ValueError):
+        d, counts, why = None, {}, "compare wrote no delivery"
+    if d:
+        r = Run(run_dir)
+        st, val = r.state({"id": "readback"})
+        try:
+            rows = parse_rows(gw_text(val)) if st == "ok" else None
+        except (ValueError, SyntaxError):
+            rows = None
+        if not rows or rows[0] != d["row"]:
+            why = "the log row read back is not the row intended (%s)" % (st if st != "ok" else "it differs")
+        mail = d["mail"]
+        if mail == "due":
+            mail = "sent" if os.path.exists(os.path.join(run_dir, "mail.sent")) else "missing"
+            if mail == "missing" and not why:
+                why = "the mail was not sent"
+    status = "fail" if why else "ok"
+    line = "ZYNKR-GM-KNOWLEDGE-CHECK-RESULT: week=%s status=%s result=%s to_fix=%s to_review=%s not_checked=%s mail=%s%s" % (
+        plan["week"], status, counts.get("result", "?"), counts.get("to_fix", "?"), counts.get("to_review", "?"),
+        counts.get("not_checked", "?"), mail, " why=%s" % why if why else "")
+    kh.write_atomic(os.path.join(run_dir, "receipt.json"), json.dumps({"status": status, "week": plan["week"], "why": why, "line": line, "mail": mail}))
+    print(line)
+    return 0 if status == "ok" else 1
+
+
+def latest_run(state_dir):
+    runs = os.path.join(state_dir, "runs")
+    names = sorted(n for n in os.listdir(runs) if os.path.exists(os.path.join(runs, n, "findings.json"))) if os.path.isdir(runs) else []
+    if not names:
+        raise SystemExit("no run with a report under %s" % runs)
+    return os.path.join(runs, names[-1])
+
+
+def cmd_report(run_dir):
+    data = load_json(os.path.join(run_dir, "findings.json"))
+    ran = dt.datetime.strptime(data["ran_at_utc"], "%Y-%m-%d %H:%M").replace(tzinfo=dt.timezone.utc)
+    days = (dt.datetime.now(dt.timezone.utc) - ran).days
+    print("The latest check ran %s (%s). Its folder: %s\n" % ("today" if days == 0 else "%d day(s) ago" % days, data["week"], run_dir))
+    print(read(os.path.join(run_dir, "report.md")))
+    return 0
+
+
+def parse_numbers(tokens):
+    """['2–4,', '9'] → {2, 3, 4, 9}: findings' numbers as the report and the mail print them, a
+    range with a hyphen or a dash included. Raises ValueError on anything else."""
+    out = set()
+    for tok in tokens or []:
+        for part in re.split(r"[,\s]+", str(tok).strip()):
+            part = part.rstrip(".")
+            if not part:
+                continue
+            m = re.fullmatch(r"(\d{1,5})(?:[-–—](\d{1,5}))?", part)
+            if not m or int(m.group(2) or m.group(1)) < int(m.group(1)):
+                raise ValueError("`%s` is not a finding's number, or a range of them such as 2–4" % tok)
+            out.update(range(int(m.group(1)), int(m.group(2) or m.group(1)) + 1))
+    return out
+
+
+def cmd_accept(run_dir, numbers, review, code, accepted_path=None):
+    if os.environ.get(kh.ENV_RUN):
+        print("accept is for the owner, in an interactive session: an unattended run never accepts.", file=sys.stderr)
+        return 2
+    if not (numbers or review or code):
+        print("name what to accept: the findings' numbers, --review for every finding that is to review, or --code <CODE>.", file=sys.stderr)
+        return 2
+    data = load_json(os.path.join(run_dir, "findings.json"))
+    path = accepted_path or load_json(os.path.join(run_dir, "plan.json"))["accepted_path"]
+    drift = [f for f in data["findings"] if f["status"] == "drift"]
+    picked = [f for f in drift if f.get("n") in numbers or (review and f["class"] == "review") or (code and f["code"] == code)]
+    refused = [f for f in picked if f["class"] == "fix"]
+    picked = [f for f in picked if f["class"] == "review"]
+    try:
+        store = load_json(path)
+    except (OSError, ValueError):
+        store = {"version": 1, "accepted": {}}
+    today = dt.date.today().isoformat()
+    for f in picked:
+        store["accepted"][f["key"]] = {"sig": f["sig"], "what": f["text"][:200], "accepted_at": today, "week": data["week"]}
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    kh.write_atomic(path, json.dumps(store, ensure_ascii=False, indent=1))
+    os.chmod(path, 0o600)
+    for f in refused:
+        print("not accepted: %d is something to fix, not to accept (%s)" % (f["n"], f["code"]))
+    print("accepted %d finding(s) in %s. Each comes back when the live value behind it changes." % (len(picked), path))
+    return 0 if picked else 1
+
+
+# ── lint: the repo-side check ───────────────────────────────────────────────
+def lint(skill_dir):
+    errors = []
+    refs = os.path.join(skill_dir, "references")
+    doc = read(os.path.join(refs, "knowledge-check.md"))
+    anchors = parse_anchors(doc)
+    if not anchors:
+        errors.append("knowledge-check.md has no pinned-block table")
+    example = load_json(os.path.join(refs, "config.example.json"))
+    keys = [s["key"] for s in walk_sources(example)]
+    for a in anchors:
+        if not any(anchors_for([a], k, ANCHOR_KINDS) for k in keys):
+            errors.append("the table names source `%s`, which config.example.json does not have" % a["key"])
+        for name in a["files"]:
+            path = os.path.join(refs, name)
+            if not os.path.exists(path):
+                errors.append("the table names `%s`, which is not in references/" % name)
+            elif a["kind"] in ("pin", "also", "tab"):
+                text = read(path)
+                errors += ["the table pins `%s` for `%s`, but %s does not name it" % (t, a["key"], name) for t in a["texts"] if t not in text]
+        if a["kind"] in ("pin", "also", "tab") and not a["files"]:
+            errors.append("the table row for `%s` names no file" % a["key"])
+    template = read(os.path.join(refs, "routine-prompt.tmpl"))
+    # the example must carry every key the template uses; a null there is a value the owner has to set
+    used = sorted(set(rrp.PLACEHOLDER.findall(template)) - set(rrp.builtins()))
+    errors += ["config.example.json has no `%s`, which routine-prompt.tmpl uses" % k for k in used if rrp.lookup(example, k) is rrp._MISSING]
+    if LOG_TAB not in template or " · ".join(LOG_HEADER) not in template:
+        errors.append("routine-prompt.tmpl does not name the `%s` tab with its columns: %s" % (LOG_TAB, " · ".join(LOG_HEADER)))
+    described = set(re.findall(r"^### `([A-Z_]+)`", doc, re.M))
+    errors += ["knowledge-check.md does not describe `%s`" % c for c in CODES if c not in described]
+    errors += ["knowledge-check.md describes `%s`, which the script does not report" % c for c in sorted(described - set(CODES))]
+    try:
+        import derive_state
+        vocab = set(((example.get("sources") or {}).get("main_tracker") or {}).get("status_vocab") or [])
+        if vocab != set(derive_state.KNOWN_STATUSES):
+            errors.append("config.example.json's status_vocab and derive_state.py's KNOWN_STATUSES differ")
+    except ImportError:
+        pass
+    return errors
+
+
+# ── selftest ────────────────────────────────────────────────────────────────
+def _world(tmp):
+    """A small company whose sources read exactly as the skill expects. All of it is made up."""
+    skill = os.path.join(tmp, "skill")
+    refs = os.path.join(skill, "references")
+    os.makedirs(refs)
+    cfg = {
+        "google_account": "gm@example.com", "recipients": ["gm@example.com"], "timezone": "Asia/Taipei", "gm_name": "Ada",
+        "sources": {
+            "vms": {"id": "doc-vms", "type": "doc", "title": "Strategy"},
+            "main_tracker": {"id": "sheet-trk", "type": "sheet", "tab": "H2 items", "max_rows": 100,
+                             "columns": ["#", "Item", "狀態"], "status_vocab": ["未開始", "進行中", "完成", "放棄", "暫停"]},
+            "okr_kpi_tracker": {"id": "sheet-okr", "type": "sheet", "tabs": {"kpi_dashboard": "KPI Dashboard"}},
+            "ledger": {"id": "sheet-led", "type": "sheet"},
+            "move_log": {"id": "sheet-log", "type": "sheet", "tab": "Move log"},
+            "master": {"id": "doc-master", "type": "doc"},
+            "weekly": {"id": "doc-weekly", "type": "doc", "tab": "Weekly 2026"},
+            "plan_docs": {"lob_1_0": {"id": "doc-p1", "title": "Marketing plan"}, "lob_9_0_archived": {"id": "doc-p9"}},
+            "core_folder": {"id": "folder-core", "type": "folder"},
+            "notes_folder": {"id": "folder-notes", "type": "folder"},
+            "pulse": {"subject_prefix": "[Pulse]"},
+        },
+        "routine": {"trigger_id": "trig-1"},
+        "constraints": {"q3_end": "2026-09-30", "h2_end": "2026-12-31", "runway_floor_months": 6},
+        "knowledge_check": {"epoch_week": "2026-W30"},
+    }
+    files = {
+        "routine-prompt.tmpl": "Brief for {{gm_name}}, rendered {{today_tpe}}.\n=== STEP 2 ===\nTracker {{sources.main_tracker.id}}, tab {{sources.main_tracker.tab}}.\n"
+                               "Read \"H2 2026 alignment\" and \"2026-08-06 Refresh\". Ledger tabs Weeks and Snapshot.\n=== STEP 6 ===\nH2 ends {{constraints.h2_end}}.\n"
+                               "The `Check log` tab: " + " · ".join(LOG_HEADER) + ".\n",
+        "source-map.md": "vms: \"H2 2026 alignment\". plans: \"2026-08-06 Refresh\", and a later \"2026-08-10 Addendum\" wins.\n",
+        "kpi-map.md": "| Tracker # | Metric | Class |\n|---|---|---|\n| 1.03 | Articles | AUTO |\n| 2.01 · 2.02 | Builds | SEMI |\n| — | Runway (months) | AUTO |\n",
+        "lob-skills-seed.md": "| LOB | Items | Instrument skills | Gaps |\n|---|---|---|---|\n"
+                              "| 1 | 1.03 | **gm-brief** then `seo-planner` → seo-writer (as-is / to-be) · sales-* | none |\n",
+        "config.example.json": json.dumps(cfg),
+        "knowledge-check.md": "| pin | `vms` | `A row outside the markers is prose` | `nowhere.md` |\n\n" + ANCHORS_START + "\n| Kind | Source key | Text | Named in |\n|---|---|---|---|\n"
+                              "| pin | `vms` | `H2 2026 alignment` | `source-map.md` · `routine-prompt.tmpl` |\n"
+                              "| pin | `plan_docs.*` | `2026-08-06 Refresh` | `source-map.md` · `routine-prompt.tmpl` |\n"
+                              "| also | `plan_docs.*` | `2026-08-10 Addendum` | `source-map.md` |\n"
+                              "| watch | `master` | `Paths that are closed` | `source-map.md` |\n"
+                              "| tab | `ledger` | `Weeks` · `Snapshot` | `routine-prompt.tmpl` |\n"
+                              "| list | `core_folder` | | `source-map.md` |\n" + ANCHORS_END + "\n\n" + "".join("### `%s`\n" % c for c in CODES),
+    }
+    for name, text in files.items():
+        with open(os.path.join(refs, name), "w", encoding="utf-8") as f:
+            f.write(text)
+    doc, sheet, folder = [k for k, v in MIME_KIND.items() if v == "doc"][0], [k for k, v in MIME_KIND.items() if v == "sheet"][0], [k for k, v in MIME_KIND.items() if v == "folder"][0]
+    live = {
+        "files": {"doc-vms": ["Strategy", doc, False], "sheet-trk": ["Tracker", sheet, False], "sheet-okr": ["OKR", sheet, False],
+                  "sheet-led": ["Ledger", sheet, False], "sheet-log": ["Move log", sheet, False], "doc-master": ["Master", doc, False],
+                  "doc-weekly": ["Weekly", doc, False], "doc-p1": ["Marketing plan", doc, False], "doc-p9": ["Old plan", doc, False],
+                  "folder-core": ["Core", folder, False], "folder-notes": ["Notes", folder, False]},
+        "sheets": {"sheet-trk": ["H2 items"], "sheet-okr": ["KPI Dashboard"], "sheet-led": ["Weeks", "Snapshot"], "sheet-log": ["Move log", LOG_TAB]},
+        "doctabs": {"doc-weekly": ["Weekly 2026"]},
+        "docs": {"doc-vms": "# Strategy\n\n## H2 2026 alignment (2026-08-06)\n\ntext\n\n## Vision\n",
+                 "doc-p1": "# Marketing\n\n## 2026-08-06 Refresh — aligned\n\n## 2026-08-10 Addendum\n\n## 1. Mandate\n",
+                 "doc-master": "# Master\n\n版本 2026-11-07\n\n- Paths that are closed\n\n## How\n\n- **Paths that are closed**:\n  - Skool is gone\n  - no custom GPTs\n- Next item\n",
+                 "doc-p9": "# Old plan\n\n## 2026-08-06 Refresh — aligned\n"},
+        "folders": {"folder-core": [["Strategy", "doc-vms", doc], ["Master", "short-1", "application/vnd.google-apps.shortcut"]]},
+        "tracker": [["#", "Item", "狀態"], ["1.0", "", ""], ["1.01", "About", "進行中"], ["1.02", "Story", "完成"]],
+        "kpi": [["Rebased"], ["Function", "Metric", "Tracker #"], ["Mkt", "Articles", "1.03"], ["Sales", "Builds", "2.01/2.02"], ["Fin", "Runway months", "—"]],
+        "atlas": ["gm-brief", "seo-planner", "seo-writer", "sales-manager"],
+        "routine": {"enabled": True, "prompt": None},
+    }
+    cfg_path = os.path.join(tmp, "gm.json")
+    with open(cfg_path, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False)
+    return skill, cfg_path, cfg, live
+
+
+def _respond(call, live, cfg, skill):
+    """(ok, response or error) a tool would give for one planned call in the made-up world."""
+    a, tool = call["args"], call["tool"]
+    wrap = lambda text: json.dumps({"result": text}, ensure_ascii=False)  # noqa: E731
+    if tool == T_META:
+        f = live["files"].get(a["file_id"])
+        if f is None:                       # the tool's own name is in every error text, as it is in the real one
+            return False, ("Error calling tool 'get_drive_file_permissions': API error in get_drive_file_permissions: "
+                           "<HttpError 404 when requesting https://x/y returned \"File not found: z.\". Details: \"[{'reason': 'notFound'}]\">")
+        return True, wrap("File: %s\nID: %s\nType: %s\nModified: 2026-07-01T00:00:00.000Z\nTrashed: %s\n\nSharing Status:" % (f[0], a["file_id"], f[1], f[2]))
+    if tool == T_SHEET:
+        tabs = live["sheets"][a["spreadsheet_id"]]
+        return True, wrap('Spreadsheet: "T" (ID: %s) | Locale: en_US\nSheets (%d):\n' % (a["spreadsheet_id"], len(tabs)) +
+                          "\n".join('  - "%s" (ID: %d) | Size: 10x10 | Conditional formats: 0' % (t, i) for i, t in enumerate(tabs)))
+    if tool == T_DOCTABS:
+        tabs = [{"title": t, "tab_id": "t.%d" % i} for i, t in enumerate(live["doctabs"][a["document_id"]])]
+        return True, wrap("Document structure analysis for %s:\n\n%s\n\nLink: https://x" % (a["document_id"], json.dumps({"total_elements": 0, "tabs": tabs}, indent=2)))
+    if tool == T_DOC:
+        return True, wrap(live["docs"][a["document_id"]])
+    if tool == T_FOLDER:
+        items = live["folders"][a["folder_id"]]
+        more = "\nnextPageToken: abc123" if a["folder_id"] in (live.get("paged") or ()) else ""
+        return True, wrap("Found %d items in folder '%s' for gm@example.com:\n" % (len(items), a["folder_id"]) +
+                          "\n".join('- Name: "%s" (ID: %s, Type: %s, Size: 1, Created: x, Modified: y) Link: https://z' % tuple(i) for i in items) + more)
+    if tool == T_ROWS:
+        m = re.search(r"!A(\d+):Z(\d+)$", a["range_name"])
+        rows = (live["tracker"] if call["probe"] == "tracker" else live["kpi"])[int(m.group(1)) - 1:int(m.group(2))]
+        while rows and not any(c.strip() for c in rows[-1]):
+            rows = rows[:-1]                # Sheets leaves a range's empty last rows out
+        if not rows:
+            return True, wrap("No data found in range '%s'." % a["range_name"])
+        return True, wrap("Successfully read %d rows from range '%s':\n" % (len(rows), a["range_name"]) + "\n".join("Row %2d: %r" % (i, row) for i, row in enumerate(rows, 1)))
+    if tool == T_ATLAS:
+        return True, json.dumps({"artifacts": [{"slug": s, "name": s, "type": "skill"} for s in live["atlas"]], "total": len(live["atlas"]), "truncated": False})
+    if tool == kh.T_ROUTINE:
+        prompt = live["routine"]["prompt"]
+        if prompt is None:
+            prompt, _ = rrp.render(read(os.path.join(skill, "references", "routine-prompt.tmpl")), cfg, extra={"today_tpe": "2026-07-13"})
+        return True, {"status": 200, "json": json.dumps({"trigger": {"enabled": live["routine"]["enabled"], "derived_state": {"prompt": prompt}}})}
+    raise AssertionError("no fake for " + tool)
+
+
+def selftest():
+    checks = 0
+
+    def ok(cond, what):
+        nonlocal checks
+        assert cond, what
+        checks += 1
+
+    def said(fn, *a, **k):
+        """(exit code, everything the command printed)"""
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            code = fn(*a, **k)
+        return code, buf.getvalue()
+
+    def rc(fn, *a, **k):
+        return said(fn, *a, **k)[0]
+
+    at = "2026-08-01T10:00:00+08:00"
+    with tempfile.TemporaryDirectory() as tmp:
+        skill, cfg_path, cfg0, live0 = _world(tmp)
+        state = os.path.join(tmp, "state")
+        accepted = os.path.join(tmp, "accepted.json")
+        serial = [0]
+
+        def run(cfg=None, live=None, deliver=False, drop=(), fail=None, rehearse=False, guarded=True):
+            """Plan, answer every call as the hook would save it, and return the run folder."""
+            serial[0] += 1
+            run_dir = os.path.join(state, "runs", "2026-W31-%03d" % serial[0])
+            os.makedirs(run_dir)
+            path = cfg_path
+            if cfg is not None:
+                path = os.path.join(run_dir, "gm.json")
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(cfg, f, ensure_ascii=False)
+            plan = make_plan(path, state, run_dir, "2026-W31", deliver, at=at, accepted=accepted, skill_dir=skill, rehearse=rehearse)
+            with open(os.path.join(run_dir, "plan.json"), "w", encoding="utf-8") as f:
+                json.dump(plan, f, ensure_ascii=False)
+            if guarded:                 # as the guard leaves it when the session runs the check's command
+                with open(os.path.join(run_dir, "guard.log"), "w", encoding="utf-8") as f:
+                    f.write("2026-08-01T02:00:00Z ALLOW bash Bash\n")
+            for call in plan["calls"]:
+                if call["id"] in drop or call["probe"] in drop:
+                    continue
+                good, val = _respond(call, live or live0, cfg or cfg0, skill)
+                if fail and call["probe"] == fail[0] and call["source"] == fail[1] and (len(fail) < 4 or call.get("part") == fail[3]):
+                    good, val = False, fail[2]
+                ev = {"hook_event_name": "PostToolUse" if good else "PostToolUseFailure", "tool_name": call["tool"], "tool_input": call["args"]}
+                ev["tool_response" if good else "error"] = val
+                kh.capture(ev, run_dir)
+            return run_dir
+
+        def codes(run_dir):
+            r, c = judge(run_dir)
+            return [f["code"] for f in r.findings if f["status"] == "drift"], r, c
+
+        def copy(x):
+            return json.loads(json.dumps(x))
+
+        # the plan is the same every time, and covers what the config names
+        plan_a = build_calls(cfg0, parse_anchors(read(os.path.join(skill, "references", "knowledge-check.md"))))
+        plan_b = build_calls(copy(cfg0), parse_anchors(read(os.path.join(skill, "references", "knowledge-check.md"))))
+        ok(plan_a == plan_b, "the same config gives the same plan")
+        probes = [c["probe"] for c in plan_a]
+        ok(probes.count("meta") == 11 and probes.count("tabs") == 4 and probes.count("doctabs") == 1, "one meta per source, tabs per sheet: %s" % probes)
+        ok(probes.count("doc") == 3 and probes.count("folder") == 1 and probes.count("tracker") == 3 and probes.count("kpi") == 2, "docs with a pin, listed folders, each tab's chunks and its look past the end: %s" % probes)
+        ok(probes[-2:] == ["atlas", "routine"] and len({c["id"] for c in plan_a}) == len(plan_a), "atlas and the routine close the plan")
+        ok(not any(c["source"] == "plan_docs.lob_9_0_archived" for c in plan_a if c["probe"] == "doc"), "an archived plan doc is not read for its pin")
+        ranges = [(c["args"]["range_name"], bool(c.get("past"))) for c in plan_a if c["probe"] == "tracker"]
+        ok(ranges == [("'H2 items'!A1:Z50", False), ("'H2 items'!A51:Z100", False), ("'H2 items'!A101:Z150", True)], "the tracker is read to max_rows, then once past it: %s" % ranges)
+        p0 = make_plan(cfg_path, state, os.path.join(tmp, "p0"), "2026-W31", True, at=at, accepted=accepted, skill_dir=skill)
+        ok(p0["allowed_tools"] == ["ToolSearch"], "the session's own allow list names the tool loader and nothing else: %s" % p0["allowed_tools"])
+
+        # the guard's command: every ending but 0 is a refusal, and a run keeps its own copy of the hooks
+        import subprocess
+        broken = os.path.join(tmp, "broken_hooks.py")
+        for what, text in (("ends with 1", "import sys\nsys.exit(1)\n"), ("was half-written", "def broken(:\n"), ("is ended by a signal", "import os, signal\nos.kill(os.getpid(), signal.SIGALRM)\n")):
+            with open(broken, "w", encoding="utf-8") as f:
+                f.write(text)
+            guard_cmd = settings_for(broken)["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+            ok(subprocess.run(["/bin/sh", "-c", guard_cmd], input=b"{}", capture_output=True).returncode == 2, "a guard that %s is a refusal, not a pass" % what)
+        state_p = os.path.join(tmp, "state-plan")
+        run_p = os.path.join(state_p, "runs", "2026-W31-plan")
+        ok(rc(main, ["plan", "--config", cfg_path, "--state", state_p, "--run", run_p, "--week", "2026-W31", "--no-deliver"]) == 0, "plan writes a run folder")
+        own = load_json(os.path.join(run_p, "settings.json"))["hooks"]
+        ok(read(os.path.join(run_p, "hooks.py")) == read(os.path.join(HERE, "knowledge_hooks.py")), "the run folder holds its own copy of the hooks")
+        ok(os.path.join(run_p, "hooks.py") in own["PreToolUse"][0]["hooks"][0]["command"] and own["PreToolUse"][0]["hooks"][0]["command"].endswith("guard || exit 2")
+           and own["PostToolUse"][0]["hooks"][0]["command"].endswith("capture"), "and the session's settings point at that copy: %s" % own["PreToolUse"][0]["hooks"][0]["command"])
+        planned_read = load_json(os.path.join(run_p, "plan.json"))["calls"][0]
+        went = subprocess.run(["/bin/sh", "-c", own["PreToolUse"][0]["hooks"][0]["command"]], capture_output=True, env=dict(os.environ, **{kh.ENV_RUN: run_p}),
+                              input=json.dumps({"tool_name": planned_read["tool"], "tool_input": planned_read["args"]}).encode())
+        ok(went.returncode == 0 and b'"permissionDecision": "allow"' in went.stdout, "through that command a planned read is allowed: %r" % went.stderr[:200])
+
+        # first run: only the watched block, never read yet, is to review
+        first = run()
+        got, r, c = codes(first)
+        ok(got == ["BLOCK_CHANGED"] and c["result"] == "drift" and not r.unverified, "first run: the watched block is to review: %s %s" % (got, r.unverified))
+        ok(rc(cmd_compare, first) == 1, "compare exits 1 on drift")
+        ok("has not been read against" in read(os.path.join(first, "report.md")), "the report says the block was never read")
+        ok(rc(cmd_accept, first, [1], False, None) == 0, "the owner accepts it")
+        clean_run = run()
+        got, r, c = codes(clean_run)
+        ok(got == [] and c == {"to_fix": 0, "to_review": 0, "accepted": 1, "not_checked": 0, "planned": len(plan_a), "result": "clean"}, "then the world is clean: %s %s" % (got, c))
+        ok(rc(cmd_compare, clean_run) == 0 and "Nothing drifted" in read(os.path.join(clean_run, "mail.txt")), "compare exits 0 when clean")
+
+        # one seeded drift per code
+        def seeded(code, cfg=None, live=None, fail=None, text=None, n=1):
+            got, r, c = codes(run(cfg, live, fail=fail))
+            ok(got.count(code) == n and len(got) == n, "%s: wanted %d, got %s (not checked: %s)" % (code, n, got, r.unverified))
+            f = next(x for x in r.findings if x["code"] == code)
+            ok(f["fix"] and f["class"] == CODES[code] and (text is None or text in f["text"]), "%s: text %r" % (code, f["text"]))
+            return r, f
+
+        lv = copy(live0); del lv["files"]["doc-vms"]
+        r, f = seeded("SRC_UNREADABLE", live=lv, text="404 File not found")
+        ok(not r.unverified and "<url>" not in f["text"] and "https" not in f["text"], "an unreadable source hides nothing else and prints no URL")
+        lv = copy(live0); lv["files"]["doc-vms"][2] = True
+        seeded("SRC_TRASHED", live=lv, text="Drive bin")
+        lv = copy(live0); lv["files"]["doc-master"][1] = [k for k, v in MIME_KIND.items() if v == "sheet"][0]
+        seeded("SRC_TYPE", live=lv, text="the config says doc")
+        lv = copy(live0); lv["files"]["doc-vms"][0] = "Strategy 2027"
+        r, f = seeded("SRC_TITLE", live=lv, text="`Strategy` → `Strategy 2027`")
+        ok("It names 2027" in f["text"], "a rename to a later year says so")
+        lv = copy(live0); lv["sheets"]["sheet-trk"] = ["2027 H1 items"]
+        got, r, c = codes(run(live=lv, drop=("tracker",)))
+        ok(sorted(got) == ["TAB_MISSING", "TAB_NEW"], "a renamed tab is one missing and one new: %s" % got)
+        lv = copy(live0); lv["sheets"]["sheet-led"] = ["Weeks"]
+        seeded("TAB_MISSING", live=lv, text="the skill's reference files")
+        # a tab's name is compared exactly, and spacing that is easy to miss is spelled out
+        for odd_tab, spelled in (("H2\u3000items", '"H2\\u3000items"'), ("H2 items ", '"H2 items\\u0020"'), ("H2  items", '"H2\\u0020\\u0020items"'),
+                                 ("H2\u200bitems", '"H2\\u200bitems"'), ("H2\titems", '"H2\\u0009items"')):
+            ok(show(odd_tab) == spelled and json.loads(spelled) == odd_tab, "show() spells %r out, and the spelling reads back as the name: %s" % (odd_tab, show(odd_tab)))
+            lv = copy(live0); lv["sheets"]["sheet-trk"] = [odd_tab]
+            got, r, c = codes(run(live=lv, drop=("tracker",)))
+            new = [f for f in r.findings if f["code"] == "TAB_NEW"]
+            ok(sorted(got) == ["TAB_MISSING", "TAB_NEW"] and len(new) == 1 and "`%s`" % spelled in new[0]["text"] and "JSON string" in new[0]["text"] and new[0]["subject"] == odd_tab,
+               "a tab renamed only in its spacing is a rename, printed spelled out: %s %s" % (got, [f["text"] for f in new]))
+            cf = copy(cfg0); cf["sources"]["main_tracker"]["tab"] = json.loads(spelled)
+            d = run(cfg=cf, live=lv)
+            asked = [x["args"]["range_name"] for x in load_json(os.path.join(d, "plan.json"))["calls"] if x["probe"] == "tracker"]
+            ok(codes(d)[0] == [] and all(x.startswith("'%s'!" % odd_tab) for x in asked), "pasted into the config, the spelling is the tab's name: nothing to report, and the read asks for that tab: %s %s" % (codes(d)[0], asked))
+        ok(show("進行中") == "進行中" and show("【2027】 H1（草稿）") == "【2027】 H1（草稿）" and tick("a b") == "`a b`" and show('a" b\\') == 'a" b\\', "a name with plain spacing is printed as it is")
+        ok(show(' a"b\\') == '"\\u0020a\\"b\\\\"' and json.loads(show(' a"b\\')) == ' a"b\\', "a quote or a backslash in a spelled name is escaped")
+        lv = copy(live0); lv["tracker"].append(["1.03", "SEO", "進行\u3000中"])
+        r, f = seeded("STATUS_UNKNOWN", live=lv, text='`"進行\\u3000中"`')
+        cf = copy(cfg0); cf["sources"]["main_tracker"]["status_vocab"] = cf["sources"]["main_tracker"]["status_vocab"] + [json.loads(f["text"].split("`")[1])]
+        ok(codes(run(cfg=cf, live=lv))[0] == [], "a status pasted from the report into status_vocab is the cell's status")
+        lv = copy(live0); lv["tracker"].append(["1.03", "SEO", " 進行中\u3000"])
+        ok(codes(run(live=lv))[0] == [], "a status with a space at an end is the status: the brief trims a cell too")
+        lv = copy(live0); lv["tracker"][0] = ["#", "Item ", "Status"]
+        r, f = seeded("HEADER_CHANGED", live=lv, text='# · "Item\\u0020" · Status')
+        lv = copy(live0); lv["tracker"][0] = ["#", "Item ", "狀態"]
+        ok(codes(run(live=lv))[0] == [], "a header that differs only in its spacing is the same header: the brief reads it by eye")
+        lv = copy(live0); lv["doctabs"]["doc-weekly"] = ["Weekly 2026", "Weekly 2027"]
+        r, f = seeded("TAB_NEW", live=lv, text="Weekly 2027")
+        ok("It names 2027" in f["text"] and f["n"] == 1, "a new tab for a later year is flagged as such")
+        lv = copy(live0); lv["tracker"][0] = ["#", "Item", "Status"]
+        seeded("HEADER_CHANGED", live=lv, text="# · Item · Status")
+        lv = copy(live0); lv["docs"]["doc-vms"] = "# Strategy\n\n## Vision\n"
+        seeded("BLOCK_MISSING", live=lv, text="H2 2026 alignment")
+        lv = copy(live0); lv["docs"]["doc-vms"] += "\n## H1 2027 alignment (2027-01-05)\n"
+        seeded("BLOCK_NEWER", live=lv, text="H1 2027 alignment (2027-01-05)")
+        lv = copy(live0); lv["docs"]["doc-master"] = lv["docs"]["doc-master"].replace("  - no custom GPTs", "  - no custom GPTs\n  - the old tiers are gone")
+        seeded("BLOCK_CHANGED", live=lv, text="changed since you accepted it")
+        lv = copy(live0); lv["docs"]["doc-master"] = lv["docs"]["doc-master"].replace("- Next item", "- Next item, reworded")
+        ok(codes(run(live=lv))[0] == [], "a change outside the watched block is not a finding")
+        lv = copy(live0); lv["folders"]["folder-core"].append(["2027 H1 planning", "folder-new", [k for k, v in MIME_KIND.items() if v == "folder"][0]])
+        seeded("FOLDER_NEW", live=lv, text="a folder the config does not point at: `2027 H1 planning`")
+        lv = copy(live0); lv["tracker"].append(["1.03", "SEO", "延遲"]); lv["tracker"].append(["1.04", "x", "延遲"])
+        seeded("STATUS_UNKNOWN", live=lv, text="`延遲` is on 2 tracker row(s)")
+        lv = copy(live0); lv["kpi"].append(["Ops", "Events", "3.04"])
+        seeded("KPI_UNMAPPED", live=lv, text="3.04")
+        lv = copy(live0); lv["kpi"] = [row for row in lv["kpi"] if "Runway" not in " ".join(row)]
+        seeded("KPI_GONE", live=lv, text="runway (a row with no tracker number)")
+        lv = copy(live0); lv["atlas"] = ["gm-brief", "seo-planner", "sales-manager"]
+        seeded("SEED_SKILL_GONE", live=lv, text="`seo-writer`")
+        lv = copy(live0); lv["atlas"] = ["gm-brief", "seo-planner", "seo-writer"]
+        seeded("SEED_SKILL_GONE", live=lv, text="`sales-*`")
+        lv = copy(live0); lv["routine"]["prompt"] = "Brief for Ada, rendered 2026-07-13.\n=== STEP 2 ===\nold text\n"
+        seeded("ROUTINE_PROMPT", live=lv, text="under `STEP 2`")
+        lv = copy(live0); lv["routine"]["enabled"] = False
+        seeded("ROUTINE_OFF", live=lv)
+        cf = copy(cfg0); del cf["gm_name"]
+        seeded("CFG_PLACEHOLDER", cfg=cf, text="`gm_name`")
+        cf = copy(cfg0); cf["sources"]["old_map"] = {"id": "doc-p9", "type": "doc"}; cf["sources"]["plan_docs"]["lob_7_0"] = {"id": "doc-p9"}
+        cf["sources"]["plan_docs"]["lob_5_0_archived"] = {"id": "doc-p9"}; cf["_comment"] = "a note"; cf["sources"]["vms"]["title"] = "<the Doc's name>"
+        r, f = seeded("CFG_KEY_UNKNOWN", cfg=cf, n=2)
+        ok(sorted(x["subject"] for x in r.findings if x["code"] == "CFG_KEY_UNKNOWN") == ["sources.old_map", "sources.plan_docs.lob_7_0"], "notes, archived pointers and placeholder titles are not findings")
+        cf = copy(cfg0); cf["constraints"]["q3_end"] = "2026-06-30"
+        seeded("DATE_PASSED", cfg=cf, text="passed 32 days ago")
+        cf = copy(cfg0); cf["constraints"]["q3_end"] = "2026-08-20"
+        r, f = seeded("DATE_NEAR", cfg=cf, text="19 days away")
+        near = copy(cfg0); near["constraints"]["q3_end"] = "2026-08-06"
+        ok(next(x for x in judge(run(cfg=near))[0].findings if x["code"] == "DATE_NEAR")["sig"] != f["sig"], "a nearer date is a new finding even when accepted before")
+
+        # accepted, until the live value changes
+        lv = copy(live0); lv["folders"]["folder-core"].append(["Deck 2026", "file-deck", "application/pdf"])
+        new_item = run(live=lv)
+        ok(codes(new_item)[0] == ["FOLDER_NEW"] and rc(cmd_compare, new_item) == 1, "a new folder item is drift")
+        ok(rc(cmd_accept, new_item, [], True, None) == 0, "accept every review finding")
+        got, r, c = codes(run(live=lv))
+        ok(got == [] and c["accepted"] == 2 and c["result"] == "clean", "an accepted finding is no longer drift: %s %s" % (got, c))
+        lv2 = copy(lv); lv2["folders"]["folder-core"][-1][0] = "Deck 2027"
+        ok(codes(run(live=lv2))[0] == ["FOLDER_NEW"], "it comes back when the live value changes")
+        lv3 = copy(live0); lv3["tracker"].append(["1.03", "SEO", "延遲"])
+        fix_run = run(live=lv3); rc(cmd_compare, fix_run)
+        ok(rc(cmd_accept, fix_run, [1], False, None) == 1 and codes(run(live=lv3))[0] == ["STATUS_UNKNOWN"], "something to fix cannot be accepted")
+        ok(rc(cmd_accept, fix_run, [], False, None) == 2, "accept needs to be told what")
+        code, text = said(cmd_report, fix_run)
+        ok(code == 0 and "The latest check ran today (2026-W31)" in text and "TO FIX (1)" in text, "report prints the run's report")
+        os.environ[kh.ENV_RUN] = fix_run
+        try:
+            ok(rc(cmd_accept, new_item, [], True, None) == 2, "accept refuses inside an unattended run")
+        finally:
+            del os.environ[kh.ENV_RUN]
+
+        # a call with no result is NOT CHECKED, never clean
+        target = next(c for c in plan_a if c["probe"] == "tabs" and c["source"] == "ledger")
+        gap = run(drop=(target["id"],))
+        got, r, c = codes(gap)
+        ok(got == [] and c["result"] == "unverified" and c["not_checked"] == 1 and rc(cmd_compare, gap) == 3, "a missing result is unverified, exit 3: %s" % c)
+        ok("NOT CHECKED (1)" in read(os.path.join(gap, "report.md")) and "tabs · ledger" in read(os.path.join(gap, "mail.txt")), "the report names what was not checked")
+        got, r, c = codes(run(fail=("doc", "vms", "Error calling tool: timed out after 30s")))
+        ok(c["result"] == "unverified" and "timed out" in r.unverified[0]["why"], "a passing failure is unverified, not a finding")
+        tampered = run()
+        saved = load_json(os.path.join(tampered, "results", target["id"] + ".json"))
+        saved["response"] = saved["response"].replace("Snapshot", "Snapshots")
+        with open(os.path.join(tampered, "results", target["id"] + ".json"), "w", encoding="utf-8") as f:
+            json.dump(saved, f)
+        ok(codes(tampered)[2]["not_checked"] == 1, "a saved file that does not match the hook's note is not trusted")
+        cut = run(); big = [["#", "Item", "狀態"]] + [["1.%02d" % i, "x", "完成"] for i in range(120)]
+        lv = copy(live0); lv["tracker"] = big
+        ok("more rows than" in codes(run(live=lv))[1].unverified[0]["why"], "a tracker longer than max_rows is not read as complete")
+        del cut
+        grid = 'Error calling tool: <HttpError 400 when requesting https://x/y returned "Range (\'H2 items\'!A51:Z100) exceeds grid limits. Max rows: 50, max columns: 3">'
+        lv = copy(live0); lv["tracker"] = [["#", "Item", "狀態"]] + [["1.%02d" % i, "x", "完成"] for i in range(48)] + [["1.99", "y", "延遲"]]
+        got, r, c = codes(run(live=lv, fail=("tracker", "main_tracker", grid, 1)))
+        ok(got == ["STATUS_UNKNOWN"] and c["not_checked"] == 0, "a sheet that ends exactly at a chunk is read whole: %s %s" % (got, r.unverified))
+        got, r, c = codes(run(fail=("tracker", "main_tracker", grid, 0)))
+        ok(c["not_checked"] == 1 and "exceeds grid limits" in r.unverified[0]["why"], "the same error on the first chunk is a read that failed")
+
+        # Sheets leaves a range's empty last rows out: a chunk that comes back short does not end the tab
+        lv = copy(live0); lv["tracker"] = [["#", "Item", "狀態"]] + [["1.%02d" % i, "x", "完成"] for i in range(48)] + [["", "", ""], ["1.99", "y", "延遲"]]
+        got, r, c = codes(run(live=lv))
+        ok(got == ["STATUS_UNKNOWN"] and c["not_checked"] == 0, "a blank row where a chunk ends does not hide the rows below it: %s %s" % (got, r.unverified))
+        lv = copy(live0); lv["tracker"] = [["#", "Item", "狀態"]] + [["1.%02d" % i, "x", "完成"] for i in range(99)]
+        got, r, c = codes(run(live=lv))
+        ok(got == [] and c["not_checked"] == 0, "a tab of exactly max_rows rows is read whole, not called too long: %s %s" % (got, r.unverified))
+        lv = copy(live0); lv["kpi"] = lv["kpi"][:2] + [["x", "Filler %d" % i, "9.%02d" % i] for i in range(50)] + lv["kpi"][2:]
+        got, r, c = codes(run(live=lv))
+        ok("KPI_GONE" not in got and c["not_checked"] == 1 and "more rows than `sources.okr_kpi_tracker.max_rows`" in r.unverified[0]["why"], "KPI rows below the first chunk are not reported as gone: %s %s" % (got, r.unverified))
+        cf = copy(cfg0); cf["sources"]["okr_kpi_tracker"]["max_rows"] = 100
+        got, r, c = codes(run(cfg=cf, live=lv))
+        ok(sorted(set(got)) == ["KPI_UNMAPPED"] and c["not_checked"] == 0, "with max_rows raised the whole KPI tab is read: %s %s" % (sorted(set(got)), r.unverified))
+        cf = copy(cfg0); cf["sources"]["main_tracker"]["max_rows"] = "200"
+        try:
+            run(cfg=cf)
+            ok(False, "a max_rows that is not a number must stop the plan")
+        except ValueError as e:
+            ok("max_rows must be a whole number" in str(e), "a max_rows that is not a number stops the plan")
+
+        # a failed read means "gone" only when Drive says so; the tool's own name is in every error text
+        timed_out = "Error calling tool 'get_drive_file_permissions': An unexpected error occurred in get_drive_file_permissions: The read operation timed out"
+        got, r, c = codes(run(fail=("meta", "vms", timed_out)))
+        ok(got == [] and c["result"] == "unverified" and [u["probe"] for u in r.unverified] == ["meta"], "a metadata read that timed out is not checked, not a source that is gone: %s %s" % (got, r.unverified))
+        limited = "Error calling tool 'get_drive_file_permissions': API error in get_drive_file_permissions: <HttpError 403 when requesting https://x/y returned \"User rate limit exceeded.\">"
+        got, r, c = codes(run(fail=("meta", "vms", limited)))
+        ok(got == [] and c["not_checked"] == 1, "a rate limit is not a closed source: %s" % got)
+        closed = limited.replace("User rate limit exceeded.", "The user does not have sufficient permissions for this file.")
+        ok(codes(run(fail=("meta", "vms", closed)))[0] == ["SRC_UNREADABLE"], "a 403 about access to the file is a closed source")
+        for msg in ("Daily Limit Exceeded", "Request had insufficient authentication scopes.", "Google Drive API has not been used in project 1 before or it is disabled.",
+                    "Quota exceeded for quota metric 'Read requests'", "The user has exceeded their Drive storage quota"):
+            got, r, c = codes(run(fail=("meta", "vms", limited.replace("User rate limit exceeded.", msg))))
+            ok(got == [] and c["not_checked"] == 1 and c["result"] == "unverified", "a 403 that says nothing about the file is not checked, not a closed source (%s): %s" % (msg, got))
+        ok(is_permanent(limited.replace("User rate limit exceeded.", "The caller does not have permission")) and not is_permanent(limited.replace(' returned "User rate limit exceeded."', "")),
+           "a 403 closes a source only when Google's own message says so")
+        ok(not is_permanent("API error in get_drive_file_permissions: <HttpError 500 when requesting x>") and not is_permanent("insufficient permission, not found"), "only Drive's own 403 and 404 say a source is gone")
+        lv = copy(live0); lv["paged"] = ["folder-core"]
+        got, r, c = codes(run(live=lv))
+        ok(got == [] and c["not_checked"] == 1 and "came in pages" in r.unverified[0]["why"], "a folder listing that came in pages is not read as whole: %s" % r.unverified)
+        lv = copy(live0); lv["folders"]["folder-core"] = []
+        got, r, c = codes(run(live=lv))
+        ok(got == [] and c["not_checked"] == 1 and c["result"] == "unverified" and "came back empty" in r.unverified[0]["why"] and "take it out of the config" in r.unverified[0]["why"],
+           "an empty folder listing is not read as an empty folder: %s" % r.unverified)
+        try:
+            parse_folder("No items found in folder 'x'.")
+            ok(False, "the tool's own words for an empty listing are not read as an empty folder")
+        except ValueError as e:
+            ok("came back empty" in str(e), "the tool's own words for an empty listing are not read as an empty folder")
+
+        # names are printed as the source writes them: a name copied from the report is the name the next run finds
+        lv = copy(live0); lv["doctabs"]["doc-weekly"] = ["Weekly 2026", "② 週會（新）"]; lv["tracker"][0] = ["#", "Item（正規化）", "狀態"]
+        wide = run(live=lv, deliver=True)
+        said(cmd_compare, wide, session=True)
+        report, mail = read(os.path.join(wide, "report.md")), read(os.path.join(wide, "mail.txt"))
+        ok("`② 週會（新）`" in report and "`② 週會（新）`" in mail and "# · Item（正規化） · 狀態" in mail, "full-width and circled characters are printed as written: %s" % mail)
+        cf = copy(cfg0); cf["sources"]["main_tracker"]["columns"] = ["#", "Item（正規化）", "狀態"]; cf["sources"]["weekly"]["tabs"] = {"new": "② 週會（新）"}
+        ok(codes(run(cfg=cf, live=lv))[0] == [], "names copied from the report into the config are the names the next run finds")
+        sent = load_json(os.path.join(wide, "delivery.json"))["calls"][2]["args"]
+        narrow = sent["body"].replace("（", "(").replace("）", ")").replace("②", "2")
+        ok(narrow != sent["body"] and kh.decide({"tool_name": kh.T_MAIL, "tool_input": dict(sent, body=narrow)}, wide)[0], "the guard still takes a mail whose wide characters were retyped narrow")
+
+        ok(span([4, 2, 3, 9]) == "2–4, 9" and span([7]) == "7", "the numbers of a grouped line")
+        ok(parse_numbers(["2–4,", "9", "11-12."]) == {2, 3, 4, 9, 11, 12} and parse_numbers([]) == set(), "accept takes the numbers as the mail prints them")
+        for bad in ("x", "4-2", "1.5"):
+            try:
+                parse_numbers([bad])
+                ok(False, "`%s` is not a number accept takes" % bad)
+            except ValueError:
+                ok(True, "`%s` is refused" % bad)
+        lv = copy(live0); lv["folders"]["folder-core"] += [["Budget deck", "f-1", "application/pdf"], ["Plan 2027", "f-2", "application/pdf"], ["Old notes", "f-3", "application/pdf"]]
+        lv["tracker"].append(["1.03", "SEO", "延遲"])
+        mixed = run(live=lv)
+        said(cmd_compare, mixed)
+        mail = read(os.path.join(mixed, "mail.txt"))
+        ok("2. `sources.core_folder` holds a file the config does not point at: `Plan 2027`. It names 2027" in mail, "an item that names a later period leads the review list, on a line of its own: %s" % mail)
+        ok("3–4. Items in `sources.core_folder` the config does not point at (2): Budget deck · Old notes" in mail, "the folder's other items share one line, numbered as `accept` takes them")
+        ok("report.md" not in mail and str(tmp) not in mail, "the mail names no path on the laptop")
+        ok(said(main, ["accept", "x", "--run", mixed])[0] == 2, "accept says so when a number is not one")
+        code, text = said(main, ["accept", "3–4", "--run", mixed])
+        ok(code == 0 and "accepted 2 finding(s)" in text, "a range typed as the mail prints it is accepted: %s" % text)
+
+        # the session's second chance, then the delivery
+        lv = copy(live0); lv["tracker"].append(["1.03", "SEO", "延遲"])
+        d_run = run(live=lv, deliver=True, drop=(target["id"],))
+        code, text = said(cmd_compare, d_run, session=True)
+        ok(code == 0 and text.startswith("REPEAT 1 call(s)") and target["tool"] in text and not os.path.exists(os.path.join(d_run, "delivery.json")), "first pass asks for the missing call again")
+        code, text = said(cmd_compare, d_run, session=True)
+        d = load_json(os.path.join(d_run, "delivery.json"))
+        ok(code == 0 and "RESULT unverified" in text and [x["id"] for x in d["calls"]] == ["write", "readback", "mail"], "second pass delivers what it has")
+        ok(d["range"] == "'Check log'!A3:H3" and d["row"][:3] == ["2026-W31", d["row"][1], "unverified"] and d["row"][3:] == ["1", "0", "1", "1", "%d/%d" % (len(plan_a) - 1, len(plan_a))], "the row: %s" % d["row"])
+        ok(not any("," in cell for cell in d["row"]) and len(d["row"]) == len(LOG_HEADER), "no cell holds a comma (the cloud reads the tab as unquoted CSV)")
+        mail = d["calls"][2]["args"]
+        ok(mail["to"] == "gm@example.com" and mail["subject"] == "[GM Knowledge Check] 2026-W31 · 1 to fix · 0 to review · 1 not checked", "the mail: %s" % mail["subject"])
+        ok(mail["body"] == kh.squash(mail["body"]) and "延遲" in mail["body"] and "Fix:" in mail["body"], "the body is in its printed form: one space between words, no stray line ends")
+        for call in d["calls"]:
+            ok(kh.decide({"tool_name": call["tool"], "tool_input": call["args"]}, d_run)[0], "the guard allows the delivery's %s" % call["id"])
+        ok(said(cmd_receipt, d_run)[0] == 1, "no read-back: the receipt is not ok")
+        back = json.dumps({"result": "Successfully read 1 rows from range 'x':\nRow  1: %r" % d["row"]}, ensure_ascii=False)
+        kh.capture({"hook_event_name": "PostToolUse", "tool_name": T_ROWS, "tool_input": d["calls"][1]["args"], "tool_response": back}, d_run)
+        code, text = said(cmd_receipt, d_run)
+        ok(code == 1 and "the mail was not sent" in text, "the row is back but the mail is not sent: not ok")
+        kh.capture({"hook_event_name": "PostToolUse", "tool_name": kh.T_MAIL, "tool_input": mail, "tool_response": "Email sent! Message ID: 1"}, d_run)
+        code, text = said(cmd_receipt, d_run)
+        ok(code == 0 and "week=2026-W31 status=ok result=unverified to_fix=1 to_review=0 not_checked=1 mail=sent" in text, "then the receipt is ok: %s" % text)
+        ok(load_json(os.path.join(d_run, "receipt.json"))["status"] == "ok" and os.path.exists(os.path.join(state, "2026-W31.mailed")), "the receipt file and the week's mail stamp")
+        again = run(live=lv, deliver=True)
+        said(cmd_compare, again, session=True)
+        d2 = load_json(os.path.join(again, "delivery.json"))
+        ok(d2["mail"] == "earlier" and [x["id"] for x in d2["calls"]] == ["write", "readback"], "a second run in the week sends no second mail")
+        ok(not kh.decide({"tool_name": kh.T_MAIL, "tool_input": mail}, again)[0], "and the guard would refuse one")
+        wrong = json.dumps({"result": "Successfully read 1 rows from range 'x':\nRow  1: %r" % (d2["row"][:2] + ["clean"] + d2["row"][3:])}, ensure_ascii=False)
+        kh.capture({"hook_event_name": "PostToolUse", "tool_name": T_ROWS, "tool_input": d2["calls"][1]["args"], "tool_response": wrong}, again)
+        ok(said(cmd_receipt, again)[0] == 1, "a row that reads back differently is not ok")
+        quiet = run(deliver=True)
+        code, text = said(cmd_compare, quiet, session=True)
+        ok(load_json(os.path.join(quiet, "delivery.json"))["mail"] == "none" and "send the one mail" not in text, "a clean week writes its row and sends nothing")
+        lv = copy(live0); lv["sheets"]["sheet-log"] = ["Move log"]
+        no_tab = run(live=lv, deliver=True)
+        code, text = said(cmd_compare, no_tab, session=True)
+        ok("CANNOT DELIVER" in text and load_json(os.path.join(no_tab, "receipt.json"))["status"] == "fail" and not os.path.exists(os.path.join(no_tab, "delivery.json")), "no log tab: nothing is delivered")
+        bad = copy(cfg0); del bad["knowledge_check"]
+        try:
+            run(cfg=bad, deliver=True)
+            ok(False, "a delivering plan needs epoch_week")
+        except ValueError as e:
+            ok("epoch_week" in str(e), "a delivering plan needs epoch_week")
+        bare = run(live=lv, deliver=True, guarded=False)
+        code, text = said(cmd_compare, bare, session=True)
+        ok(text.startswith("STOP") and not os.path.exists(os.path.join(bare, "delivery.json")) and load_json(os.path.join(bare, "receipt.json"))["status"] == "fail", "a session without the hooks is given nothing to write or send")
+        ok(rc(cmd_compare, bare) == 0 and os.path.exists(os.path.join(bare, "findings.json")), "the same folder still compares by hand")
+        rehearsal = run(live=lv, deliver=True, rehearse=True)
+        code, text = said(cmd_compare, rehearsal, session=True)
+        ok("This is a rehearsal" in text and os.path.exists(os.path.join(rehearsal, "delivery.json")), "a rehearsal plans the row and the mail without a log tab")
+        ok(not kh.decide({"tool_name": kh.T_WRITE, "tool_input": load_json(os.path.join(rehearsal, "delivery.json"))["calls"][0]["args"]}, rehearsal)[0], "and its guard stops the write")
+        report_only = run()
+        code, text = said(cmd_compare, report_only, session=True)
+        ok("Report-only run" in text and "KNOWLEDGE-CHECK week=2026-W31 result=clean report-only" in text, "a report-only session is told to stop")
+        ok("STEP 1. Make these %d calls" % len(plan_a) in prompt_text(load_json(os.path.join(report_only, "plan.json"))), "the prompt lists every call")
+
+        # the gate, on the config's clock
+        def gate(when, force=False, cfg=cfg0):
+            return due_answer(cfg, state, when, force)
+
+        empty = os.path.join(tmp, "empty")
+        os.makedirs(empty)
+        gate2 = lambda when: due_answer(cfg0, empty, when)  # noqa: E731
+        ok(gate2("2026-11-19T12:00:00+08:00").startswith("none|2026-W47|not due before Fri 16:00"), "Thursday: not due: " + gate2("2026-11-19T12:00:00+08:00"))
+        ok(gate2("2026-11-20T15:59:00+08:00").startswith("none|2026-W47|"), "Friday 15:59: not due")
+        ok(gate2("2026-11-20T16:01:00+08:00").startswith("start|2026-W47|due since Fri 16:00"), "Friday 16:01: due")
+        ok(gate2("2026-11-20T09:01:00+01:00").startswith("start|2026-W47|"), "the same moment on an Amsterdam clock: due")
+        ok(gate2("2026-11-22T23:00:00+08:00").startswith("start|2026-W47|"), "Sunday: still due")
+        ok(gate2("2026-11-23T08:59:00+08:00").startswith("start|2026-W47|"), "Monday 08:59: last week is still owed")
+        ok(gate2("2026-11-23T09:01:00+08:00").startswith("none|2026-W48|not due"), "Monday 09:01: last week's window is closed")
+        ok(gate2("2027-01-01T17:00:00+08:00").startswith("start|2026-W53|"), "a Friday in ISO week 53")
+        ok(due_answer(cfg0, empty, "2026-11-18T10:00:00+08:00", True).startswith("start|2026-W47|forced"), "a forced run starts on any day")
+        open(os.path.join(empty, "2026-W47.done"), "w").close()
+        ok(gate2("2026-11-20T16:01:00+08:00") == "none|2026-W47|done", "a done week is not run again")
+        os.remove(os.path.join(empty, "2026-W47.done")); open(os.path.join(empty, "2026-W47.gaveup"), "w").close()
+        ok(gate2("2026-11-20T18:01:00+08:00") == "none|2026-W47|gave up", "a week that gave up is left alone")
+        late = copy(cfg0); late["knowledge_check"]["due"] = {"weekday": "Mon", "time": "09:30", "catch_up_hours": 24}
+        ok(due_answer(late, empty, "2026-11-25T10:00:00+08:00") == "none|2026-W48|the catch-up window closed", "a custom window closes")
+        ok(last_week(cfg0, "2026-11-23T10:00:00+08:00") == "2026-W47" and last_week(cfg0, "2027-01-04T10:00:00+08:00") == "2026-W53", "last week, across the year end")
+        ok(log_row_number(cfg0, "2026-W30") == 2 and log_row_number(cfg0, "2026-W31") == 3 and log_row_number({"knowledge_check": {"epoch_week": "2026-W52"}}, "2027-W01") == 4, "one fixed row per ISO week, across the year end")
+
+        # parsers on the shapes the tools return
+        ok(parse_rows('Successfully read 2 rows from range x:\nRow  1: [\'a\', "b\'c"]\nRow  2: []') == [["a", "b'c"], []], "rows are read as the tool prints them")
+        for what, text in (("a cut read", "Successfully read 74 rows:\nRow  1: ['a']\n... and 24 more rows"),
+                           ("a read with fewer rows than the tool says", "Successfully read 3 rows from range x:\nRow  1: ['a']\nRow  2: ['b']\nRow 3 - ['c']"),
+                           ("a text that is no sheet read", "Found 2 items")):
+            try:
+                parse_rows(text)
+                ok(False, "%s must raise" % what)
+            except ValueError:
+                ok(True, "%s raises" % what)
+        ok(parse_rows("No data found in range 'x' for gm@example.com.") == [], "an empty range is no rows")
+        ok(gw_text([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]) == "a\nb" and gw_text('{"result":"x"}') == "x" and gw_text("plain") == "plain", "result shapes")
+        ok(headings("## 0\\. A &amp; B\n### [7.1 Mkt — ](https://x) c\ntext") == [(2, "0. A & B"), (3, "7.1 Mkt — c")], "headings lose their markdown")
+        toc = "- Paths that are closed\n\n## How\n\n- **Paths that are closed**:\n  - a\n  - b\n- next\n"
+        ok(extract_block(toc, "Paths that are closed") == "- **Paths that are closed**:\n  - a\n  - b", "the block is the fullest match, not a contents line")
+        ok(extract_block("# A\n\n## Who decides\n\ntext\n\n### sub\n\nmore\n\n## Next\n", "Who decides").endswith("more") and extract_block("# A\n", "nope") is None, "a heading's block runs to the next heading of its level")
+        ok(period_in("H2 2026 alignment") == (2026, 2) and period_in("2027 H1 planning") == (2027, 1) and period_in("SH2 2026") is None, "periods")
+        ok(short_err('Error: <HttpError 404 when requesting https://a/b?c returned "Requested entity was not found.". Details') == "404 Requested entity was not found.", "errors print no URL")
+        ok(seed_names(read(os.path.join(skill, "references", "lob-skills-seed.md"))) == ({"gm-brief", "seo-planner"}, {"seo-writer", "as-is", "to-be"}, {"sales"}), "seed names")
+
+        # lint: the table, the example config and the catalogue stay in step
+        ok(lint(skill) == [], "the made-up skill lints clean: %s" % lint(skill))
+        for i in range(6):
+            os.makedirs(os.path.join(state, "runs", "2026-W40-%03d" % i), exist_ok=True)
+        prune_runs(state, 4, os.path.join(state, "runs", "2026-W31-001"))
+        left = sorted(os.listdir(os.path.join(state, "runs")))
+        ok(left == ["2026-W31-001", "2026-W40-002", "2026-W40-003", "2026-W40-004", "2026-W40-005"], "old run folders go, the newest four and the current one stay: %s" % left)
+        refs = os.path.join(skill, "references")
+        for name, old, new, want in (("source-map.md", "H2 2026 alignment", "H1 2027 alignment", "does not name it"),
+                                     ("routine-prompt.tmpl", "{{gm_name}}", "{{gm_title}}", "has no `gm_title`"),
+                                     ("routine-prompt.tmpl", "ran_at_utc", "ran_at", "does not name the `Check log` tab"),
+                                     ("knowledge-check.md", "### `DATE_NEAR`", "### `DATE_SOON`", "does not describe `DATE_NEAR`"),
+                                     ("knowledge-check.md", "| `vms` |", "| `vmz` |", "config.example.json does not have")):
+            before = read(os.path.join(refs, name))
+            with open(os.path.join(refs, name), "w", encoding="utf-8") as f:
+                f.write(before.replace(old, new))
+            errs = lint(skill)
+            ok(any(want in e for e in errs), "lint catches %s in %s: %s" % (new, name, errs))
+            with open(os.path.join(refs, name), "w", encoding="utf-8") as f:
+                f.write(before)
+    print("knowledge_check.py selftest: all checks passed (%d)" % checks)
+    return 0
+
+
+# ── command line ────────────────────────────────────────────────────────────
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--selftest"]:
+        try:
+            return selftest()
+        except AssertionError as e:
+            print("SELFTEST FAILED: %s" % e, file=sys.stderr)
+            return 1
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd")
+    p = sub.add_parser("due")
+    p.add_argument("--config", default=default_config()); p.add_argument("--state", default=default_state())
+    p.add_argument("--at"); p.add_argument("--force", action="store_true")
+    p = sub.add_parser("plan")
+    p.add_argument("--config", default=default_config()); p.add_argument("--state", default=default_state())
+    p.add_argument("--run"); p.add_argument("--week"); p.add_argument("--at"); p.add_argument("--attempt", type=int, default=1)
+    p.add_argument("--no-deliver", action="store_true"); p.add_argument("--print", action="store_true", dest="show")
+    p.add_argument("--rehearse", action="store_true", help="plan the row and the mail, and have the guard stop both once they match")
+    p = sub.add_parser("report")
+    p.add_argument("--run"); p.add_argument("--state", default=default_state())
+    p = sub.add_parser("row", help="the Check log range that holds one week's row (default: last week)")
+    p.add_argument("--config", default=default_config()); p.add_argument("--week"); p.add_argument("--at")
+    for name in ("prompt", "compare", "receipt"):
+        p = sub.add_parser(name)
+        p.add_argument("--run", required=True)
+        if name == "compare":
+            p.add_argument("--session", action="store_true")
+    p = sub.add_parser("accept")
+    p.add_argument("numbers", nargs="*", help="findings' numbers as the report prints them: 5, or a range such as 2–4")
+    p.add_argument("--run"); p.add_argument("--state", default=default_state())
+    p.add_argument("--review", action="store_true", help="every finding that is to review"); p.add_argument("--code")
+    p = sub.add_parser("lint")
+    p.add_argument("--skill-dir", default=os.path.dirname(HERE))
+    args = ap.parse_args(argv)
+    if args.cmd == "due":
+        try:
+            print(due_answer(load_json(expand(args.config)), expand(args.state), args.at, args.force))
+        except (OSError, ValueError) as e:
+            print("cannot say what is due: %s" % e, file=sys.stderr)
+            return 2
+        return 0
+    if args.cmd == "plan":
+        cfg_path = expand(args.config)
+        try:
+            config = load_json(cfg_path)
+            week = args.week or check_week(now_in(config, args.at), config)[0]
+            if args.show:
+                anchors = parse_anchors(read(os.path.join(os.path.dirname(HERE), "references", "knowledge-check.md")))
+                print(json.dumps(build_calls(config, anchors), ensure_ascii=False, indent=1))
+                return 0
+            if not args.run:
+                ap.error("plan needs --run <folder> (or --print)")
+            run_dir = expand(args.run)
+            plan = make_plan(cfg_path, expand(args.state), run_dir, week, args.rehearse or not args.no_deliver, args.attempt, args.at, rehearse=args.rehearse)
+        except (OSError, ValueError) as e:
+            print("cannot plan: %s" % e, file=sys.stderr)
+            return 2
+        os.makedirs(os.path.join(run_dir, "results"), mode=0o700, exist_ok=True)
+        os.chmod(run_dir, 0o700)
+        kh.write_atomic(os.path.join(run_dir, "plan.json"), json.dumps(plan, ensure_ascii=False, indent=1))
+        # The run keeps its own copy of the hooks. /skill-sync rewrites the skill's files in place, and a
+        # session must not find its fence half-written in the middle of a run.
+        hooks = os.path.join(run_dir, "hooks.py")
+        shutil.copyfile(os.path.join(HERE, "knowledge_hooks.py"), hooks)
+        kh.write_atomic(os.path.join(run_dir, "settings.json"), json.dumps(settings_for(hooks)))
+        kh.write_atomic(os.path.join(run_dir, "prompt.txt"), prompt_text(plan))
+        prune_runs(expand(args.state), int((config.get("knowledge_check") or {}).get("keep_runs", 4)), run_dir)
+        how = "a rehearsal of the row and the mail" if plan["rehearse"] else ("row and mail" if plan["deliver"] else "report only")
+        print("planned %d calls for %s (%s) in %s" % (len(plan["calls"]), week, how, run_dir))
+        return 0
+    if args.cmd == "prompt":
+        print(prompt_text(load_json(os.path.join(expand(args.run), "plan.json"))))
+        return 0
+    if args.cmd == "compare":
+        return cmd_compare(expand(args.run), args.session)
+    if args.cmd == "receipt":
+        return cmd_receipt(expand(args.run))
+    if args.cmd == "row":
+        try:
+            config = load_json(expand(args.config))
+            week = args.week or last_week(config, args.at)
+            n = log_row_number(config, week)
+        except (OSError, ValueError) as e:
+            print("cannot say which row: %s" % e, file=sys.stderr)
+            return 2
+        print("%s|'%s'!A%d:H%d" % (week, LOG_TAB, n, n))
+        return 0
+    if args.cmd == "report":
+        return cmd_report(expand(args.run) if args.run else latest_run(expand(args.state)))
+    if args.cmd == "accept":
+        try:
+            numbers = parse_numbers(args.numbers)
+        except ValueError as e:
+            print("accept: %s" % e, file=sys.stderr)
+            return 2
+        return cmd_accept(expand(args.run) if args.run else latest_run(expand(args.state)), numbers, args.review, args.code)
+    if args.cmd == "lint":
+        errors = lint(expand(args.skill_dir))
+        for e in errors:
+            print("lint: " + e, file=sys.stderr)
+        print("knowledge_check.py lint: %s" % ("%d problem(s)" % len(errors) if errors else "ok"))
+        return 1 if errors else 0
+    ap.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
