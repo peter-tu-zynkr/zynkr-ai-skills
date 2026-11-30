@@ -69,7 +69,8 @@ PULSE_NO_STEP = "no step this week"
 # domain's mail authentication (zynkr.ai: DMARC p=reject) stops an outsider forging that sender, so a
 # look-alike mail from anyone else never reaches the team (SKB-096).
 def pulse_domain(account):
-    """The owner's own domain, from the account address; "" when it has none."""
+    """The owner's own domain, from the owner's address (`ledger.owner_of`: the running account unless
+    the config names an `owner_account`, SKB-170); "" when it has none."""
     local, at, dom = (account or "").strip().lower().rpartition("@")
     return dom if local and at and dom else ""
 
@@ -324,7 +325,7 @@ def r_blocks(d):
                     calls.append(read_call(run, run["ledger"], prng, name))
             run.update(skills="read", skills_prev_week=week_at(run["epoch"], j))
     calls.append(ledger.call("search_gmail_messages", {"user_google_email": run["account"], "page_size": PULSE_THREADS,
-                                                       "query": pulse_query(run["account"])},
+                                                       "query": pulse_query(ledger.owner_of(run))},
                              os.path.join(d, "pulse-search.txt")))
     run.update(notice=False, row=row, prev_row=prev_row if prev_ok else None, pages=pages,
                applied=phase3 and row[16] == "ok", pulse="not-read")
@@ -346,7 +347,7 @@ def r_pulse(d):
         raise Refuse(2, "save the Sales Pulse search `blocks` printed first")
     text = load_result(path).strip()
     first = text.split("\n", 1)[0]
-    query = pulse_query(run["account"])
+    query = pulse_query(ledger.owner_of(run))
     if first == "No messages found for query: '%s'" % query:
         ids = []
     elif first.startswith("Found ") and first.endswith("'%s':" % query):
@@ -808,7 +809,7 @@ def r_build(d, today):
         # newest first; the first thread that is a real Pulse wins, so a newer look-alike cannot hide it
         found = None
         for name in run.get("pulse_files") or ["pulse.txt"]:
-            found = parse_pulse(load_result(os.path.join(d, name)), run["account"])
+            found = parse_pulse(load_result(os.path.join(d, name)), ledger.owner_of(run))
             if found:
                 break
         pulse = found or None
@@ -1049,9 +1050,12 @@ def audience_for(run):
 
 
 def self_copy(to, account):
-    """The sending account itself when `to` leaves it out, else "" (SKB-159). Gmail files a mail you
-    send to a group you are in under Sent only, so a recap to the team address never reached the
-    owner's own inbox; a bcc to the account does. A `to` that already names the account needs none."""
+    """The owner's own address when `to` leaves it out, else "" (SKB-159). Gmail files a mail you send
+    to a group you are in under Sent only, so a recap the owner sent to the team address never reached
+    the owner's own inbox; a bcc to the owner does. A `to` that already names the owner needs none.
+    `account` is the owner's address (`ledger.owner_of`), never a separate account that only runs the
+    loop (SKB-170): that one keeps its copy in Sent, and the owner must not depend on being a member
+    of the list."""
     acct = (account or "").strip()
     named = [addr.strip().lower() for _, addr in getaddresses([to or ""])]
     return "" if not acct or acct.lower() in named else acct
@@ -1088,8 +1092,9 @@ def r_render(d, tldr_path, wording_path=None):
     run.update(rendered=True, subject=subject)
     save_run(run)
     audience = audience_for(run)
-    to = run.get("recap_to") or (",".join(run["reporters"]) if audience == "team" else run["account"])
-    return {"subject": subject, "to": to, "bcc": self_copy(to, run["account"]), "audience": audience,
+    owner = ledger.owner_of(run)
+    to = run.get("recap_to") or (",".join(run["reporters"]) if audience == "team" else owner)
+    return {"subject": subject, "to": to, "bcc": self_copy(to, owner), "audience": audience,
             "body_path": path, "body_format": "html", "tldr_kept": len(kept), "tldr_dropped": dropped,
             "wording_kept": len(zh), "wording_left": len(facts.get("wording", [])) - len(zh), "wording_dropped": zh_dropped,
             "sent_check": sent_check(to, "【週報】%s 那週 —" % facts["label"])}
@@ -1107,8 +1112,9 @@ def r_notice(d):
             % (esc(label), esc(week_range(run["week"])), esc(run["reason"]), esc(run["tracker_url"]), esc(run["ledger_url"])))
     path = os.path.join(d, "notice.html")
     open(path, "w", encoding="utf-8").write(body)
-    return {"subject": subject, "to": run["account"], "body_path": path, "body_format": "html",
-            "sent_check": sent_check(run["account"], subject)}
+    owner = ledger.owner_of(run)
+    return {"subject": subject, "to": owner, "body_path": path, "body_format": "html",
+            "sent_check": sent_check(owner, subject)}
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
@@ -1840,6 +1846,61 @@ def selftest():
         n4 = r_notice(st4["dir"])
         check("notice goes to the owner only", n4["to"], "owner@example.com")
 
+        # SKB-170: the loop run by an account that is not the owner (`owner_account`). Every Google call
+        # is still made as the running account; who is mailed, whose copy it is and whose domain sends
+        # the Pulse are the owner's. The runner sits on another domain here, so each mix-up shows.
+        def two_cfg(routine):
+            p = os.path.join(tmp, "cfg-two.json")
+            raw_t = json.load(open(cfgp, encoding="utf-8"))
+            raw_t.update(google_account="runner@example.org", owner_account="owner@example.com", routine=routine)
+            json.dump(raw_t, open(p, "w"), ensure_ascii=False)
+            return p
+
+        def two(routine, pulse=None):
+            s = r_start("2026-W42", two_cfg(routine), "2026-10-12T09:10:00+08:00", base=os.path.join(tmp, "runs-two"))
+            calls = list(s["calls"])
+            serve(s["calls"], sheet)
+            b = r_blocks(s["dir"])
+            calls += b["calls"]
+            serve(b["calls"], sheet, pulse)
+            found = None
+            if pulse:
+                pp = r_pulse(s["dir"])
+                found = pp["pulse"]
+                calls += pp.get("calls", [])
+                serve(pp.get("calls", []), sheet, pulse)
+            built = r_build(s["dir"], "2026-10-12")
+            return r_render(s["dir"], None), calls, found, built
+
+        o2 = two({})[0]
+        check("two accounts: the owner audience is the owner, not the runner", (o2["to"], o2["bcc"]), ("owner@example.com", ""))
+        t2 = two({"recap_to": "all@example.com"})[0]
+        check("two accounts: the team address copies the owner, never the runner",
+              (t2["to"], t2["bcc"]), ("all@example.com", "owner@example.com"))
+        check("two accounts: Sent is searched for the team address", t2["sent_check"]["query"],
+              "in:sent newer_than:3d to:all@example.com")
+        r2 = two({"recap_audience": "team"})[0]
+        check("two accounts: a team of reporters copies the owner",
+              (r2["to"], r2["bcc"]), ("a@example.com,b@example.com", "owner@example.com"))
+        _, pcalls, found2, built2 = two({}, pulse_ann)
+        check("two accounts: every call is made as the running account",
+              sorted({c["args"]["user_google_email"] for c in pcalls}), ["runner@example.org"])
+        check("two accounts: the thread is fetched too", [c["tool"].rsplit("__", 1)[-1] for c in pcalls][-1],
+              "get_gmail_thread_content")
+        check("two accounts: the Pulse is searched from the owner's domain",
+              [c["args"]["query"] for c in pcalls if c["tool"].endswith("search_gmail_messages")],
+              ['from:example.com subject:"%s" newer_than:1d' % PULSE_SUBJECT])
+        check("two accounts: the Pulse the owner's domain sent is read", (found2, built2["pulse"], built2["plan"]),
+              (True, "found", {"Ann": 3}))
+        built3 = two({}, pulse_ann.replace("From: owner@example.com", "From: runner@example.org"))[3]
+        check("two accounts: a Pulse from the runner's own domain is not one", built3["pulse"], "unreadable")
+        st5 = r_start("2026-W42", two_cfg({}), "2026-10-12T09:10:00+08:00", base=os.path.join(tmp, "runs-two"))
+        serve(st5["calls"], sheet4)
+        check("two accounts: a missing snapshot still takes the notice path", r_blocks(st5["dir"])["notice"], True)
+        n5 = r_notice(st5["dir"])
+        check("two accounts: the notice goes to the owner, and Sent is searched for them",
+              (n5["to"], n5["sent_check"]["query"]), ("owner@example.com", "in:sent newer_than:3d to:owner@example.com"))
+
         # Phase 3: last week's proposals, decided in shadow mode
         def prow(n, num, field, cur, new, decision, result):
             return ["2026-W41", "2026-10-09T10:20:00+08:00", n, num, "item " + num, field, cur, new, "r", "Decisions!A22",
@@ -1995,12 +2056,25 @@ MUTATIONS = [
     ("the CRM's no-step line kept as a step", [(" and s.strip().lower() != PULSE_NO_STEP", "")]),
     ("first names never matched", [("    return hit[0] if len(hit) == 1 else name", "    return name")]),
     ("recap_to ignored", [('    to = run.get("recap_to") or (', '    to = (')]),
-    ("the team mail leaves the sender out of their own inbox", [('"bcc": self_copy(to, run["account"])', '"bcc": ""')]),
+    ("the team mail leaves the owner out of their own inbox", [('"bcc": self_copy(to, owner)', '"bcc": ""')]),
+    ("the running account copied in the owner's place", [('"bcc": self_copy(to, owner)', '"bcc": self_copy(to, run["account"])')]),
+    ("the owner audience mails the running account", [('if audience == "team" else owner)', 'if audience == "team" else run["account"])')]),
     ("the owner copied even when to names them", [('    return "" if not acct or acct.lower() in named else acct', '    return acct')]),
     ("a drop is not a decision", [('DECIDED = ("決議", "放棄")', 'DECIDED = ("決議",)')]),
     ("an action counts as a decision", [('            elif r[2] == "行動":\n', '            elif False:\n')]),
     ("a live-written row goes unlisted", [('                               ("to-apply", "核准了，已寫進總表（有人手改過的格子會跳過）"),\n', "")]),
-    ("notice mailed to the team", [('return {"subject": subject, "to": run["account"],', 'return {"subject": subject, "to": ",".join(run["reporters"]),')]),
+    ("notice mailed to the team", [('return {"subject": subject, "to": owner,', 'return {"subject": subject, "to": ",".join(run["reporters"]),')]),
+    ("notice mailed to the running account", [('    owner = ledger.owner_of(run)\n    return {"subject": subject, "to": owner,',
+                                               '    owner = run["account"]\n    return {"subject": subject, "to": owner,')]),
+    ("the Pulse searched in the owner's mailbox", [('{"user_google_email": run["account"], "page_size": PULSE_THREADS,',
+                                                   '{"user_google_email": ledger.owner_of(run), "page_size": PULSE_THREADS,')]),
+    ("the Pulse thread fetched from the owner's mailbox", [('{"user_google_email": run["account"], "thread_id": t,',
+                                                           '{"user_google_email": ledger.owner_of(run), "thread_id": t,')]),
+    ("the Pulse searched on the running account's domain", [('"query": pulse_query(ledger.owner_of(run))},', '"query": pulse_query(run["account"])},')]),
+    ("the Pulse search result checked against the running account's domain",
+     [('    query = pulse_query(ledger.owner_of(run))\n', '    query = pulse_query(run["account"])\n')]),
+    ("the Pulse's sender checked against the running account's domain",
+     [('parse_pulse(load_result(os.path.join(d, name)), ledger.owner_of(run))', 'parse_pulse(load_result(os.path.join(d, name)), run["account"])')]),
     ("a 備註 printed whole again", [('    if column != "備註":\n', '    if True:\n')]),
     ("a 備註 split on ｜ only", [('NOTE_SPLIT = re.compile(r"[｜\\r\\n]+")', 'NOTE_SPLIT = re.compile(r"[｜]+")')]),
     ("a 備註 shows every entry, not the new ones", [('    added = [p for p in now if p not in was]', '    added = now')]),

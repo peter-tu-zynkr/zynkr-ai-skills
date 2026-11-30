@@ -94,6 +94,7 @@ this one file; each skill names the keys it uses.
 | Config key | Role |
 |---|---|
 | `google_account` | account for every `google-workspace` MCP call |
+| `owner_account` | optional (`SKB-170`): the owner's own address, set only when another account runs the loop. The owner gets the notices and the `owner` recap, and only their reply to the 【週結】 decides. Absent, `google_account` is the owner. The scripts read it; never work it out yourself |
 | `space.id` · `space.name` | the Chat space, in `spaces/<id>` form — **the `spaces/` prefix is required** — and its label |
 | `doc.id` · `doc.tab_id` · `doc.tab_name` · `doc.archive_tab_id` · `doc.archive_tab_name` | the weekly operations Doc, the tab of week sections, and the sibling tab `tidy` archives into (`ops-weekly-doc`) |
 | `chat_ids` | **the only hardcoded map** — Chat `users/<id>` → email, so `collect` can @-mention. See below |
@@ -314,8 +315,10 @@ Pulse is an English mail, and harvests are written in English).
    and CJK text, so compare the subjects yourself.)
 8. `send_gmail_message` to exactly `to`, with exactly `subject`, the contents of `body_path` as the
    body, and `body_format="html"`; when `render` printed a non-empty `bcc`, pass it as `bcc`. No cc,
-   no other recipients. That `bcc` is the sending account itself (`SKB-159`): Gmail files a mail you
-   send to a group you are in under Sent only, so without it the owner never sees the recap arrive.
+   no other recipients. That `bcc` is the owner's own address (`SKB-159`): Gmail files a mail you
+   send to a group you are in under Sent only, so without it an owner who sends the recap never sees
+   it arrive. When another account runs the loop (`owner_account`, `SKB-170`), it is still the
+   owner's copy, never the running account's.
 9. **Assert it fired.** Make the `sent_check` search again and find a message whose subject equals
    `subject`. Found → receipt
    `status=ok`, `delivered=recap-sent-to-<count of addresses in to>`. Not found → `status=failed`,

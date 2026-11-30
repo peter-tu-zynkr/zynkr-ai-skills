@@ -68,7 +68,8 @@ decision, it stamps the week's `apply.decided` for the schedule: nothing waits o
 
 The same private file as the rest of the loop, `~/.config/zynkr/ops-weekly.json` (override with
 `ZYNKR_OPS_WEEKLY_CONFIG`); its schema and notes are `<core>/references/config.example.json` and
-`<core>/references/config.README.md`. This skill reads `google_account`, `sources.main_tracker`
+`<core>/references/config.README.md`. This skill reads `google_account`, `owner_account` when the config has one (`SKB-170`: the owner's
+own address when another account runs the loop; the scripts read it, never you), `sources.main_tracker`
 (`id`, `tab`, `cycle`), `sources.ledger` (`id`, `epoch_week`), `routine.weekly_to` (the team address the
 【週結】 goes to; `propose` refuses without it), `routine.apply_mode` and, for the live write,
 `routine.sheets_credentials` (the Google OAuth file `scripts/notes_append.py` refreshes its token
@@ -151,7 +152,7 @@ exactly and save each result unchanged, as in `snapshot`.
    `python3 scripts/proposals.py sent --dir <dir>`:
    - `{"found": false}` → `send_gmail_message` to exactly `mail.to`, with exactly `mail.subject`, the
      contents of `mail.body_path` as the body, `body_format="html"` and `include_signature=false`,
-     and `bcc` set to `mail.bcc` when it is not empty: the sending account's own copy, since Gmail
+     and `bcc` set to `mail.bcc` when it is not empty: the owner's own copy, since Gmail
      files a mail sent to a group you are in under Sent only (`SKB-159`). Then make the same `sent_search` call again (same save path) and run `sent` again. If the send
      call itself returned an error, run `python3 scripts/proposals.py sent --dir <dir>
      --send-failed` instead (nothing went out, so the next attempt may send) and receipt
@@ -167,7 +168,7 @@ exactly and save each result unchanged, as in `snapshot`.
      Sent; receipt `status=failed` with the reason.
 
 **Rules for this mode.** Every change goes through `check`. Never write the Main Tracker, never
-send the mail to anyone but `mail.to` (the team address) and its `mail.bcc` copy to the sending account, never send it before `block confirm` has passed, and never
+send the mail to anyone but `mail.to` (the team address) and its `mail.bcc` copy to the owner, never send it before `block confirm` has passed, and never
 send it twice: only `sent` says when to send. **Any refusal from `proposals.py` is a
 `status=failed` receipt with its reason**, and you write nothing to fix it: never a Ledger block of
 your own, never a file in the state folder (`approval.json` and its neighbours are the script's,
@@ -181,7 +182,9 @@ thread. **In live mode it then writes the approved changes into the Main Tracker
 decisions in the Ledger and writes nothing to the tracker. A week keeps the mode its 【週結】 was
 proposed in (`propose` records it with the thread): turning `live` on mid-week changes the weeks
 proposed after it, never a mail that told the team nothing would be written. Only the owner's reply counts, whoever
-else is on the thread. It needs no stamp from `propose`: it reads this week's `Weeks` row itself.
+else is on the thread. When the config names an `owner_account` (`SKB-170`), the owner is that address:
+the running account's own messages in the thread are this skill's confirmations and nothing else, and
+a confirmation in the owner's name is not one. It needs no stamp from `propose`: it reads this week's `Weeks` row itself.
 
 1. **The week**, as in `propose`.
 2. `python3 scripts/proposals.py apply-start --week <W>` → make the printed calls exactly (the

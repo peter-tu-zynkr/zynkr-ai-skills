@@ -160,6 +160,15 @@ def apply_mode(raw):
     return "live" if raw.get("routine", {}).get("apply_mode") == "live" else "shadow"
 
 
+def owner_of(run):
+    """The owner's own address (SKB-170): the core's `ledger.owner_of` answers, which is the running
+    account unless the config names an `owner_account`. A core from before SKB-170 has no such function
+    and reads no `owner_account`; the running account is the owner then, as it always was, so this skill
+    installed ahead of the core changes nothing."""
+    f = getattr(L, "owner_of", None)
+    return f(run) if f else run["account"]
+
+
 def new_run(cfg, week, kind, now, base):
     now = L.parse_now(now)
     d = os.path.join(base or os.path.join(L.state_dir(), "runs"), "%s-%s-%s" % (week, kind, now.strftime("%Y%m%dT%H%M%S")))
@@ -638,7 +647,7 @@ def render_mail(run, rows):
         o.append("<p style=\"color:#6F6B62\">%s 週結 %s</p>" % (esc(MARKER), esc(run["week"])))
         return "\n".join(o)
     o += ["<p><b>總表變更提案，共 %d 件。</b>只採用 %s 的回覆，直接回覆這封信：%s。</p>"
-          % (len(rows), esc(run["account"]), esc(GRAMMAR)),
+          % (len(rows), esc(owner_of(run)), esc(GRAMMAR)),
           "<p>回覆只寫核准、退回和編號，後面加句謝謝沒關係；要排除幾件就寫「核准 1 3」，不要寫「除了 2 都核准」。"
          "核准的回覆裡有問句或其他的話，我會請你重寫。記下後我會在這封信下面回信確認；確認前可以再回一封完整的"
          "取代前一封，確認後就不再改。週日晚上 10 點（台北時間）前回覆都來得及；沒寫到的編號不會套用，週一的週報會列出來。</p>"]
@@ -657,7 +666,7 @@ def render_mail(run, rows):
                  % (esc(n), esc(num), esc(clip(name, 30)), esc(field), change, esc(why), ev, sure))
     o.append("</table>")
     o.append("<p style=\"color:#6F6B62\">%s 週結 %s · 提案是機器依本週的會議紀錄和收成整理的，"
-             "寫進總表前一定會先等 %s 回覆。</p>" % (esc(MARKER), esc(run["week"]), esc(run["account"])))
+             "寫進總表前一定會先等 %s 回覆。</p>" % (esc(MARKER), esc(run["week"]), esc(owner_of(run))))
     return "\n".join(o)
 
 
@@ -715,7 +724,7 @@ def write_mail(run, rows):
                           "thread apply reads must fit one tool result — propose fewer rows" % (len(flat), MAIL_TEXT_MAX))
     body = os.path.join(d, "mail.html")
     open(body, "w", encoding="utf-8").write(markup)
-    mail = {"to": run["weekly_to"], "bcc": self_copy(run["weekly_to"], run["account"]),
+    mail = {"to": run["weekly_to"], "bcc": self_copy(run["weekly_to"], owner_of(run)),
             "subject": subject_for(run["week"], len(rows)), "body_path": body,
             "body_format": "html", "include_signature": False}
     json.dump(mail, open(os.path.join(d, "mail.json"), "w", encoding="utf-8"), ensure_ascii=False)
@@ -999,10 +1008,11 @@ def draft_body():
 
 
 def reply_call(run, tid, subject, body, msgs, target):
-    """A plain-text message in the thread, answering `target`. When that message printed no
+    """A plain-text message in the thread, answering `target`, sent as the running account to the owner
+    (one address, unless the config names an `owner_account`, SKB-170). When that message printed no
     Message-ID, it answers the newest earlier one that did, so Gmail keeps it in the thread."""
     ids = [m["msgid"] for m in msgs if m["msgid"] and m["n"] <= target["n"]]
-    args = {"user_google_email": run["account"], "to": run["account"],
+    args = {"user_google_email": run["account"], "to": owner_of(run),
             "subject": subject if subject.startswith("Re: ") else "Re: " + subject,
             "body": body, "body_format": "plain", "thread_id": tid, "include_signature": False}
     if ids:
@@ -1016,9 +1026,11 @@ def thread_state_path(week):
 
 
 def self_copy(to, account):
-    """The sending account itself when `to` leaves it out, else "" (SKB-159). Gmail files a mail you
-    send to a group you are in under Sent only, so the 【週結】 to the team address never reached the
-    owner's own inbox; a bcc to the account does. It is the same message, so Sent still holds one."""
+    """The owner's own address when `to` leaves it out, else "" (SKB-159). Gmail files a mail you send
+    to a group you are in under Sent only, so the 【週結】 the owner sent to the team address never
+    reached the owner's own inbox; a bcc to the owner does. It is the same message, so Sent still holds
+    one. `account` is the owner's address (`owner_of`), never a separate account that only runs the
+    loop (SKB-170): the owner is the one who must answer this mail, list member or not."""
     acct = (account or "").strip()
     named = [addr.strip().lower() for _, addr in getaddresses([to or ""])]
     return "" if not acct or acct.lower() in named else acct
@@ -1447,21 +1459,23 @@ def a_decide(d, now=None):
             return {"status": "failed", "delivered": "approval-mail-differs;" + (",".join(gone) or "values")}
     if analysis is None:
         raise L.Refuse(3, "the thread was saved without its analysis; fetch it with include_analysis as printed")
-    owner = run["account"].lower()
+    owner, account = owner_of(run).lower(), run["account"].lower()
     replies, restates, confirms = [], [], []
     for m in msgs[1:]:                              # thread order, never the Date header's order
-        # the 【週結】 goes to the whole team, so anyone may write in the thread: only the owner's
-        # account speaks here, both its replies and this run's own marker messages
-        if m["from"] != owner:
-            continue
+        # the 【週結】 goes to the whole team, so anyone may write in the thread. Two voices speak here
+        # and no other: the running account, in this run's own marker messages, and the owner, in
+        # replies. They are one address unless the config names an `owner_account` (SKB-170). When they
+        # are two, neither speaks for the other: a marker message in the owner's name is not this
+        # run's, and the running account's own words are no reply.
         body = strip_quote(m["body"])
-        if body.startswith(CONFIRM_HEAD):
-            confirms.append(body)
-        elif body.startswith(RESTATE_HEAD):
-            restates.append(m["n"])
-        elif body.startswith(MARKER):
-            continue
-        else:
+        if body.startswith(MARKER):
+            if m["from"] != account:
+                continue
+            if body.startswith(CONFIRM_HEAD):
+                confirms.append(body)
+            elif body.startswith(RESTATE_HEAD):
+                restates.append(m["n"])
+        elif m["from"] == owner:
             replies.append((m, body))
     if confirms:
         # final: the confirmation went out, and only the Updates write after it is missing
@@ -2449,6 +2463,73 @@ def selftest():
               json.load(open(undated["write"][0]["rows_path"], encoding="utf-8"))[0][13], "2026-10-17T10:05:00+08:00")
         check("only the owner's reply counts",
               apply_with(thread(R("全部核准", frm="someone@else.example")))["delivered"], "no-reply-yet")
+
+        # SKB-170: the loop run by an account that is not the owner (`owner_account`). The 【週結】 is the
+        # running account's mail, the reply that decides is the owner's, and the marker messages in the
+        # thread are the running account's own. Neither speaks for the other.
+        runner = "runner@example.org"
+        bot = "Zynkr Ops <%s>" % runner
+
+        def config2(mode):
+            config(mode)
+            raw2 = json.load(open(cfgp, encoding="utf-8"))
+            raw2.update(google_account=runner, owner_account=owner)
+            json.dump(raw2, open(cfgp, "w"))
+
+        config2("shadow")
+        try:
+            first2 = msg(1, bot, "Fri, 16 Oct 2026 10:21:00 +0800", flat)
+            th2 = thread(R("全部核准 退回 2"), first=first2)
+            ok2 = apply_with(th2)
+            check("two accounts: the owner's reply decides", (ok2["status"], ok2.get("approved"), ok2.get("rejected")),
+                  ("recheck", [1, 3, 4, 5], [2]))
+            check("two accounts: the re-reads are made as the running account",
+                  sorted({c["args"]["user_google_email"] for c in ok2.get("then", [])}), [runner])
+            conf2 = recheck(ok2, th2)
+            c2 = conf2.get("send", {}).get("args", {})
+            check("two accounts: the confirmation is sent as the running account, to the owner, in the thread",
+                  (conf2["status"], c2.get("user_google_email"), c2.get("to"), c2.get("thread_id"),
+                   str(c2.get("body", "")).startswith(CONFIRM_HEAD)), ("confirm", runner, owner, "abc123", True))
+            check("two accounts: the running account's own words are no reply",
+                  apply_with(thread(R("全部核准", frm=bot), first=first2))["delivered"], "no-reply-yet")
+            done2 = apply_with(thread(R("全部核准 退回 2"),
+                                      R(confirm_body([1, 3, 4, 5], [2], [], None), "Sat, 17 Oct 2026 09:10:00 +0800", bot),
+                                      first=first2), props=out)
+            check("two accounts: the running account's confirmation is final",
+                  (done2["status"], done2["delivered"]), ("ok", "confirmed;recording-applied"))
+            check("two accounts: a confirmation in the owner's name is not this run's",
+                  apply_with(thread(R("全部核准 退回 2"), conf_msg, first=first2), props=out)["status"], "recheck")
+            ask2 = apply_with(thread(R("除了 2 都核准"), R(restate_body("x", 5), "Sat, 17 Oct 2026 09:05:00 +0800", bot),
+                                     first=first2))
+            check("two accounts: the running account's restate request is seen", (ask2["delivered"], "send" in ask2),
+                  ("asked-to-restate", False))
+            ask3 = apply_with(thread(R("除了 2 都核准"), asked, first=first2))
+            check("two accounts: a restate request in the owner's name is not this run's, so one is still sent",
+                  (ask3["delivered"], "send" in ask3, ask3.get("send", {}).get("args", {}).get("to")),
+                  ("reply-unreadable", True, owner))
+            check("two accounts: a teammate still decides nothing",
+                  (apply_with(thread(R("全部核准", frm="Ann <ann@example.com>"), first=first2))["delivered"],
+                   apply_with(thread(forged, first=first2))["delivered"]), ("no-reply-yet", "no-reply-yet"))
+            # the mail itself: to the team, the owner's copy, the owner named as the one who decides
+            two_dir = os.path.join(tmp, "two-mail")
+            shutil.copytree(st["dir"], two_dir)
+            wm = write_mail(dict(L.load_run(two_dir), dir=two_dir, account=runner, owner=owner), rows)
+            check("two accounts: the 【週結】 goes to the team, copies the owner and never the runner, and reads as before",
+                  (wm["mail"]["to"], wm["mail"]["bcc"], wm["sent_search"]["args"]["user_google_email"],
+                   flat_text(open(wm["mail"]["body_path"], encoding="utf-8").read()) == flat),
+                  ("team@example.com", owner, runner, True))
+        finally:
+            config("shadow")
+        # this skill installed ahead of the core: no `owner_of` there, and the running account is the owner
+        two_run = {"account": runner, "owner": owner}
+        check("the owner comes from the core", owner_of(two_run), owner)
+        core_owner = L.owner_of
+        del L.owner_of
+        try:
+            check("a core from before SKB-170: the running account is the owner, and nothing breaks",
+                  owner_of(two_run), runner)
+        finally:
+            L.owner_of = core_owner
         nothing = apply_with(thread(), weeks=weeks_row)
         check("nothing recorded yet: apply waits, so a caught-up 【週結】 is still applied",
               (nothing["status"], nothing["delivered"]), ("waiting", "nothing-proposed-yet"))
@@ -2791,7 +2872,27 @@ MUTATIONS = [
     ("the older reply wins", [("m, body = instr[-1]", "m, body = instr[0]")]),
     ("thanks read as an answer", [('instr = [(m, t) for m, t in replies if has_instruction(t, name_tokens(m["name"]))]',
                                    "instr = list(replies)")]),
-    ("anyone's reply counts", [('        if m["from"] != owner:\n            continue\n', "")]),
+    ("anyone's reply counts", [('        elif m["from"] == owner:\n', '        else:\n')]),
+    ("anyone's marker message counts", [('            if m["from"] != account:\n                continue\n', "")]),
+    ("the running account's own words read as the owner's reply",
+     [('        elif m["from"] == owner:\n', '        elif m["from"] in (owner, account):\n')]),
+    ("a marker message in the owner's name counts as this run's",
+     [('            if m["from"] != account:\n', '            if m["from"] not in (owner, account):\n')]),
+    ("the running account taken for the owner in the thread",
+     [('    owner, account = owner_of(run).lower(), run["account"].lower()', '    owner = account = run["account"].lower()')]),
+    ("the owner taken for the running account in the thread",
+     [('    owner, account = owner_of(run).lower(), run["account"].lower()', '    owner = account = owner_of(run).lower()')]),
+    ("the confirmation mailed to the running account",
+     [('"to": owner_of(run),\n            "subject": subject if', '"to": run["account"],\n            "subject": subject if')]),
+    ("the confirmation sent as the owner",
+     [('    args = {"user_google_email": run["account"], "to": owner_of(run),', '    args = {"user_google_email": owner_of(run), "to": owner_of(run),')]),
+    ("a core from before SKB-170 breaks the 【週結】",
+     [('    return f(run) if f else run["account"]', '    return L.owner_of(run)')]),
+    ("the core's owner ignored", [('    return f(run) if f else run["account"]', '    return run["account"]')]),
+    ("the 【週結】 says the running account's reply decides",
+     [('esc(owner_of(run)), esc(GRAMMAR)),', 'esc(run["account"]), esc(GRAMMAR)),')]),
+    ("the 【週結】's last line waits on the running account",
+     [('esc(run["week"]), esc(owner_of(run))))', 'esc(run["week"]), esc(run["account"])))')]),
     ("restate asked again and again",
      [('if (restates and max(restates) > m["n"]) or key in read_list(state_file(run["week"], "restated.json")):',
        "if False:")]),
@@ -2853,7 +2954,9 @@ MUTATIONS = [
     ("the job does not say where a refusal goes",
      [('                       "refused_path": refusal_path(run["week"], c[2])},', '                       },')]),
     ("the summary is never cut", [('if size + len(x) > SUMMARY_MAX:', 'if False:')]),
-    ("the 【週結】 leaves the sender out of their own inbox", [('"bcc": self_copy(run["weekly_to"], run["account"])', '"bcc": ""')]),
+    ("the 【週結】 leaves the owner out of their own inbox", [('"bcc": self_copy(run["weekly_to"], owner_of(run))', '"bcc": ""')]),
+    ("the running account copied in the owner's place",
+     [('"bcc": self_copy(run["weekly_to"], owner_of(run))', '"bcc": self_copy(run["weekly_to"], run["account"])')]),
     ("the owner copied even when to names them", [('    return "" if not acct or acct.lower() in named else acct', '    return acct')]),
     ("the 【週結】 goes to the owner alone", [('mail = {"to": run["weekly_to"]', 'mail = {"to": run["account"]')]),
     ("no team address is fine", [('if not to or to.startswith("<"):', 'if not to:')]),

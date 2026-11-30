@@ -314,6 +314,8 @@ def load_config(path=None):
         cfg = json.load(open(path, encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise Refuse(2, "config unreadable: %s (%s)" % (path, e))
+    if not isinstance(cfg, dict):
+        raise Refuse(2, "config unreadable: %s (it is not a JSON object)" % path)
     src = cfg.get("sources", {})
     mt, led = src.get("main_tracker", {}), src.get("ledger", {})
     need = {"google_account": cfg.get("google_account"), "sources.main_tracker.id": mt.get("id"),
@@ -325,8 +327,63 @@ def load_config(path=None):
     if mt["id"] == led["id"]:
         raise Refuse(2, "the Ledger id equals the Main Tracker id; refusing")
     monday(led["epoch_week"])
-    return {"path": path, "account": cfg["google_account"], "tracker": mt["id"], "tab": mt["tab"],
-            "cycle": mt["cycle"], "ledger": led["id"], "epoch": led["epoch_week"]}
+    # Who runs and who owns are one address unless the config says otherwise (SKB-170). `google_account`
+    # is the account every Google call is made as; `owner_account`, when set, is the person the loop
+    # answers to: who is told when a beat did not run, who the `owner` audience is, and whose reply to
+    # the 【週結】 decides. A value that is not one plain address refuses: a wrong owner would be mailed
+    # the notices, and the real owner's reply would count for nothing.
+    # Both are held to one rule (plain_address). `google_account` names the credentials every call is
+    # made with, and is compared with the From of each message in the 【週結】 thread: a value that is
+    # not exactly the address finds no credentials, and its own confirmations would never count.
+    account = plain_address(cfg["google_account"])
+    if not account:
+        raise Refuse(2, "config %s: google_account is not one plain address%s" % (path, odd_note(cfg["google_account"])))
+    raw = cfg.get("owner_account")
+    owner = account if raw in (None, "") else plain_address(raw)
+    if not owner:
+        raise Refuse(2, "config %s: owner_account is not one plain address%s (leave it out when google_account "
+                        "is the owner)" % (path, odd_note(raw)))
+    return {"path": path, "account": account, "owner": owner, "tracker": mt["id"],
+            "tab": mt["tab"], "cycle": mt["cycle"], "ledger": led["id"], "epoch": led["epoch_week"]}
+
+
+# One plain address (SKB-170): letters, digits and _ + - ' before the @, with single dots between
+# them, then a domain of letters, digits and hyphens with a dot in it, no label starting or ending
+# with a hyphen. It is a list of what an address may hold, in ASCII, never a list of what it may not:
+# a display name, two addresses, a double quote or a character nobody can see (a zero-width space
+# comes along with a paste) would be mailed nowhere, or would never equal the From of the owner's
+# reply, and the 【週結】 would wait all weekend for a reply that had come. The spaces around a value
+# are dropped, and the address is kept in lower case: the Google connector looks an account's
+# credentials up by a file named after the address, and a Linux runner's file names tell `Owner@`
+# from `owner@` where a Mac's do not. One spelling here gives that file one name to carry. Every
+# comparison with a message's From was lower-case already.
+# project-manager's beats.py keeps the same rule for the notice's recipient, and the workbench's
+# weekly-loop test holds the two files to one pattern and one answer.
+ADDRESS_RE = re.compile(r"[A-Za-z0-9_+'-]+(?:\.[A-Za-z0-9_+'-]+)*"
+                        r"@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+")
+ADDRESS_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+'-@")
+ADDRESS_MAX = 254     # the longest address a mail server takes
+
+
+def plain_address(v):
+    """`v` in lower case, without the spaces around it, when it is one plain address; else None."""
+    v = v.strip() if isinstance(v, str) else ""
+    return v.lower() if len(v) <= ADDRESS_MAX and ADDRESS_RE.fullmatch(v) else None
+
+
+def odd_note(v):
+    """For a refusal: the characters of `v` no address holds, each once, and never the address itself.
+    A printable one is shown as it is, any other by its code point, the only way to see it."""
+    if not isinstance(v, str):
+        return ""
+    odd = dict.fromkeys(c for c in v.strip() if c not in ADDRESS_CHARS)
+    return ": it holds %s" % " ".join(repr(c) if " " <= c <= "~" else "U+%04X" % ord(c) for c in odd) if odd else ""
+
+
+def owner_of(run):
+    """The owner's own address: `owner_account` when the loop runs as another account, else the
+    running account itself. A run folder written before SKB-170 holds no `owner`, and means the latter."""
+    return run.get("owner") or run["account"]
 
 
 def state_dir():
@@ -1339,6 +1396,45 @@ def selftest():
             check("epoch drift refused", e.code, 4)
 
         refuses("ledger id = tracker id", 2, load_config, _write_cfg(tmp, "TRK", "TRK"))
+        # owner_account (SKB-170): missing or empty, the running account is the owner, as before
+        for name, extra, want in (("no owner_account", {}, "owner@example.com"),
+                                  ("an empty owner_account", {"owner_account": ""}, "owner@example.com"),
+                                  ("a null owner_account", {"owner_account": None}, "owner@example.com"),
+                                  ("an owner apart from the runner", {"owner_account": " boss@example.com "}, "boss@example.com"),
+                                  ("an owner with an apostrophe and a plus", {"owner_account": "o'neil+ops@mail.example.co.uk"},
+                                   "o'neil+ops@mail.example.co.uk")):
+            got = load_config(_write_cfg(tmp, "TRK", "LED", **extra))
+            check("config: %s" % name, (got["account"], got["owner"], owner_of(got)), ("owner@example.com", want, want))
+        check("config: a run folder from before owner_account", owner_of({"account": "a@example.com"}), "a@example.com")
+        # The running account is held to the same rule, and the spaces around it are dropped: what is
+        # compared with a message's From is the address and nothing else.
+        got = load_config(_write_cfg(tmp, "TRK", "LED", google_account="  Runner@Example.org "))
+        check("config: google_account loses the spaces around it and its capitals", (got["account"], got["owner"]),
+              ("runner@example.org", "runner@example.org"))
+        got = load_config(_write_cfg(tmp, "TRK", "LED", google_account="Runner@Example.org", owner_account="Boss.Name@Example.COM"))
+        check("config: owner_account is kept in lower case", (got["account"], got["owner"]),
+              ("runner@example.org", "boss.name@example.com"))
+        check("config: the longest address is one", plain_address("b" * 242 + "@example.com"), "b" * 242 + "@example.com")
+        for name, text in (("a list", "[]"), ("a string", '"owner@example.com"'), ("a number", "7"), ("null", "null")):
+            odd = os.path.join(tmp, "not-an-object.json")
+            open(odd, "w").write(text)
+            refuses("config: the file holds %s, not an object" % name, 2, load_config, odd)
+        for key in ("owner_account", "google_account"):
+            for name, bad in BAD_ADDRESSES:
+                if key == "google_account" and bad in ("", None):
+                    continue                              # missing, which the loader names in its own words
+                refuses("config: %s is %s" % (key, name), 2, load_config, _write_cfg(tmp, "TRK", "LED", **{key: bad}))
+        for name, bad, want in (("a pasted zero-width space", "boss@example.com\u200b", "U+200B"),
+                                ("two addresses", "a@example.com, b@example.com", "',' ' '"),
+                                ("a display name", "Boss <boss@example.com>", "' ' '<' '>'")):
+            try:
+                load_config(_write_cfg(tmp, "TRK", "LED", owner_account=bad))
+                fails.append("config: %s was accepted" % name)
+            except Refuse as e:
+                said = str(e)
+                check("config: the refusal of %s names what cannot be there" % name, "it holds %s " % want in said, True)
+                check("config: the refusal of %s never repeats the address" % name, "example.com" in said.split("cfg-")[-1].split(":", 1)[-1], False)
+        check("config: a bare word holds nothing odd, so nothing is listed", odd_note("boss"), "")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -1628,16 +1724,90 @@ def selftest():
     return 0
 
 
-def _write_cfg(tmp, tracker_id, ledger_id):
+# What is no plain address, whichever of the two keys holds it. beats.py's selftest reads the same
+# values: a value one file takes and the other refuses would mail the notice to one person and count
+# the reply of another.
+BAD_ADDRESSES = (
+    ("a placeholder", "<owner@example.com>"), ("two addresses", "a@example.com, b@example.com"),
+    ("two addresses and a semicolon", "a@example.com;b@example.com"), ("a display name", "Boss <boss@example.com>"),
+    ("no domain", "boss@"), ("no name", "@example.com"), ("a bare word", "boss"), ("a domain with no dot", "boss@localhost"),
+    ("a list", ["boss@example.com"]), ("a number", 7), ("spaces only", "   "),
+    ("a pasted zero-width space", "boss@example.com\u200b"), ("a no-break space inside", "boss@exam\u00a0ple.com"),
+    ("a full-width at sign", "boss\uff20example.com"), ("a letter outside ASCII", "b\u00f6ss@example.com"),
+    ("a quote", 'boss@example.com"x'), ("a quoted name", '"boss"@example.com'),
+    ("a second key in the same text", "boss@example.com'label='WB"), ("an equals sign", "x=label@example.com"),
+    ("a command in dollars", "$(id)@example.com"), ("a command in backticks", "`id`@example.com"),
+    ("a pipe", "boss@example.com|x"), ("a NUL", "boss@example.com\x00"), ("an escape code", "boss@example.com\x1b[31m"),
+    ("a line break inside", "boss@exam\nple.com"), ("two dots in the domain", "boss@example..com"),
+    ("a domain that starts with a dot", "boss@.example.com"), ("a domain that ends with a dot", "boss@example.com."),
+    ("two at signs", "boss@@example.com"), ("a slash", "boss/x@example.com"), ("a percent sign", "boss%x@example.com"),
+    ("a name that is only a dot", ".@example.com"), ("two dots in the name", "bo..ss@example.com"),
+    ("a name that starts with a dot", ".boss@example.com"), ("a name that ends with a dot", "boss.@example.com"),
+    ("a domain label that is only a hyphen", "boss@-.com"), ("a domain that starts with a hyphen", "boss@-example.com"),
+    ("a domain that ends with a hyphen", "boss@example.com-"), ("a label that ends with a hyphen", "boss@example-.com"),
+    ("longer than an address can be", "b" * 250 + "@example.com"),
+)
+
+
+def _write_cfg(tmp, tracker_id, ledger_id, **extra):
     p = os.path.join(tmp, "cfg-%s-%s.json" % (tracker_id, ledger_id))
-    json.dump({"google_account": "owner@example.com",
-               "sources": {"main_tracker": {"id": tracker_id, "tab": "T", "cycle": "C"},
-                           "ledger": {"id": ledger_id, "epoch_week": "2026-W40"}}}, open(p, "w"))
+    json.dump(dict({"google_account": "owner@example.com",
+                    "sources": {"main_tracker": {"id": tracker_id, "tab": "T", "cycle": "C"},
+                                "ledger": {"id": ledger_id, "epoch_week": "2026-W40"}}}, **extra), open(p, "w"))
     return p
 
 
 # ── mutation check: each one-line breakage must turn the selftest red ────────
 MUTATIONS = [
+    ("owner_account ignored", [('    owner = account if raw in (None, "") else plain_address(raw)', "    owner = account")]),
+    ("an owner_account that is no address accepted", [
+        ('    owner = account if raw in (None, "") else plain_address(raw)',
+         '    owner = account if raw in (None, "") else (raw.strip() if isinstance(raw, str) else str(raw))')]),
+    ("an owner that cannot be read falls back to the running account", [
+        ('    owner = account if raw in (None, "") else plain_address(raw)',
+         '    owner = account if raw in (None, "") else (plain_address(raw) or account)')]),
+    ("a google_account that is no address accepted", [
+        ('    account = plain_address(cfg["google_account"])\n', '    account = str(cfg["google_account"]).strip()\n')]),
+    ("google_account keeps the spaces around it", [
+        ('    return {"path": path, "account": account, "owner": owner, "tracker": mt["id"],',
+         '    return {"path": path, "account": cfg["google_account"], "owner": owner, "tracker": mt["id"],')]),
+    ("the address rule is a list of what it may not hold", [
+        ("    return v.lower() if len(v) <= ADDRESS_MAX and ADDRESS_RE.fullmatch(v) else None",
+         "    return v.lower() if re.fullmatch(r'[^\\s<>@,;]+@[^\\s<>@,;]+\\.[^\\s<>@,;]+', v) else None")]),
+    ("the address rule reads the start of a value only", [
+        ("    return v.lower() if len(v) <= ADDRESS_MAX and ADDRESS_RE.fullmatch(v) else None",
+         "    return v.lower() if len(v) <= ADDRESS_MAX and ADDRESS_RE.match(v) else None")]),
+    ("the address rule keeps the spaces around a value", [
+        ('    v = v.strip() if isinstance(v, str) else ""\n    return v.lower() if len(v) <= ADDRESS_MAX and ADDRESS_RE.fullmatch(v) else None',
+         '    v = v if isinstance(v, str) else ""\n    return v.lower() if len(v) <= ADDRESS_MAX and ADDRESS_RE.fullmatch(v.strip()) else None')]),
+    ("an address keeps its capitals", [
+        ("    return v.lower() if len(v) <= ADDRESS_MAX and ADDRESS_RE.fullmatch(v) else None",
+         "    return v if len(v) <= ADDRESS_MAX and ADDRESS_RE.fullmatch(v) else None")]),
+    ("an address may be any length", [
+        ("    return v.lower() if len(v) <= ADDRESS_MAX and ADDRESS_RE.fullmatch(v) else None",
+         "    return v.lower() if ADDRESS_RE.fullmatch(v) else None")]),
+    ("the longest address is refused", [("ADDRESS_MAX = 254 ", "ADDRESS_MAX = 253 ")]),
+    ("a domain needs no dot", [
+        ("""(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+")""", """(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*")""")]),
+    ("an apostrophe or a plus is refused", [
+        ("""ADDRESS_RE = re.compile(r"[A-Za-z0-9_+'-]+(?:\\.[A-Za-z0-9_+'-]+)*\"""",
+         """ADDRESS_RE = re.compile(r"[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*\"""")]),
+    ("dots may stand anywhere in a name", [
+        ("""ADDRESS_RE = re.compile(r"[A-Za-z0-9_+'-]+(?:\\.[A-Za-z0-9_+'-]+)*\"""",
+         """ADDRESS_RE = re.compile(r"[A-Za-z0-9._+'-]+\"""")]),
+    ("a domain label may start or end with a hyphen", [
+        ("""                        r"@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+")""",
+         """                        r"@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+")""")]),
+    ("a config that is no JSON object is read on", [
+        ("    if not isinstance(cfg, dict):\n        raise Refuse(2, \"config unreadable: %s (it is not a JSON object)\" % path)\n", "")]),
+    ("a refusal repeats the address", [
+        ('    odd = dict.fromkeys(c for c in v.strip() if c not in ADDRESS_CHARS)', '    odd = dict.fromkeys(v.strip())')]),
+    ("a refusal says nothing of what cannot be there", [
+        ('    return ": it holds %s" % " ".join(repr(c) if " " <= c <= "~" else "U+%04X" % ord(c) for c in odd) if odd else ""',
+         '    return ""')]),
+    ("a character nobody can see is shown as it is", [
+        ('repr(c) if " " <= c <= "~" else "U+%04X" % ord(c) for c in odd)', 'repr(c) for c in odd)')]),
+    ("a run folder without an owner has none", [('    return run.get("owner") or run["account"]', '    return run.get("owner")')]),
     ("a block grid running out gives no warning", [('    if li[tab][0] < last + size * WARN_WEEKS:', '    if False:')]),
     ("every block reads Weeks up to V", [('    return WEEKS_END if tab == "Skills" else "T"', '    return WEEKS_END')]),
     ("a tab narrower than its header is written", [("    if li[tab][1] < len(header):\n", "    if False:\n")]),

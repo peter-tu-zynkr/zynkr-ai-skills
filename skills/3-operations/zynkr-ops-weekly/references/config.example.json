@@ -1,6 +1,7 @@
 {
   "$comment": "The weekly loop's PRIVATE runtime config, read by zynkr-ops-weekly, ops-weekly-doc, ops-weekly-tracker and project-manager. Copy to ~/.config/zynkr/ops-weekly.json (never commit). Every value below is a placeholder.",
   "google_account": "ops@example.com",
+  "$owner_account": "Add \"owner_account\": \"owner@example.com\" ONLY when google_account is a separate account that runs the loop for the owner (SKB-170). The owner gets the missed-beat notice and the recap's owner audience, and only their reply to the 【週結】 decides. Leave the key out when google_account is the owner; a value that is not one plain address is refused.",
   "timezone": "Asia/Taipei",
   "language": "zh-TW",
 

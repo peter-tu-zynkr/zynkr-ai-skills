@@ -25,7 +25,8 @@ allowed to live.
 ## `propose` — after the meeting's minutes (the 【週結】 mail, to the team)
 
 `ops-weekly-tracker`'s `scripts/proposals.py check` renders it from the checked rows; never compose it
-by hand. It goes to `routine.weekly_to`; only the reply of `google_account` (the owner) decides anything.
+by hand. It goes to `routine.weekly_to`; only the owner's reply decides anything (the owner is `owner_account`
+when the config has one, `SKB-170`, else `google_account`).
 
 Subject: `【週結】WB 10/12 那週 · 5 件變更提案（2026-W42）`, or `… · 沒有變更提案（2026-W42）` — the ISO
 key is in the subject on purpose: `apply` finds the thread by it.

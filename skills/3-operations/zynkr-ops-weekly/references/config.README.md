@@ -12,6 +12,33 @@ One file, read by all four skills of the loop: `zynkr-ops-weekly`, `ops-weekly-d
 - Loaded at Step 1 of **every** run. A missing or still-placeholder value → **fail loud**
   (`config: doc.id unset`). Never guess an id: a wrong Doc id writes a bot block into somebody
   else's file, and a wrong space id posts the Wednesday chase to the wrong room.
+- `google_account` is the account every Google call is made as. `owner_account` (optional, `SKB-170`)
+  is the owner's own address, and is set only when another account runs the loop for them, a bot
+  user say. With it:
+  - the owner gets the missed-beat notice and the recap's `owner` audience, and a copy of each mail
+    that goes to the team address;
+  - the 【週結】 names the owner as the one whose reply decides, and `apply` counts a reply from that
+    address only. The running account's own messages in the thread are its confirmations, never a
+    reply, and a confirmation in the owner's name is not one;
+  - the Sales Pulse is still read in the running account's Inbox, so that account must be on the
+    team's mail list, and it needs its own access to the Doc, the Ledger, the tracker and the harvest
+    folder.
+
+  Leave the key out when `google_account` is the owner: every beat then behaves as it did before the
+  key existed.
+
+  Each of the two must be one plain address: letters, digits and `_ + - '` before the `@`, with single
+  dots between them, then a domain of letters, digits and hyphens with a dot in it, where no part
+  starts or ends with a hyphen. The spaces around a value are dropped, and the address is read in
+  lower case, however the config spells it. Anything else is refused when the config is loaded, never
+  guessed around: a display name, two addresses, a double quote, or a character nobody can see. The
+  refusal names what cannot be there without repeating the address; a zero-width space that came
+  along with a paste shows as `U+200B`. A wrong owner would be mailed the notices, and the real
+  owner's reply would count for nothing: it is compared with the address each message came from. A
+  `google_account` that is not exactly the address finds no credentials where the Google connector
+  keeps them in one file per account, named by the address (its default). On Linux that file's name
+  must be in lower case too. project-manager's runner reads the two keys by the same rule before it
+  mails a missed-beat notice, and stops when they name nobody.
 - `space.id` **must** carry the `spaces/` prefix. A bare id is rejected by `get_messages` with a
   pattern error — this is the first thing to check when a sweep returns nothing.
 - `doc.archive_tab_id` must be a **tab in the same Doc**, not another file. `carryover.py` reads
@@ -53,7 +80,7 @@ One file, read by all four skills of the loop: `zynkr-ops-weekly`, `ops-weekly-d
 - `sources.main_tracker.cycle` (e.g. `2026H2`) labels whose item numbers these are. When the next
   half-year's tracker reuses `1.03`, a new cycle keeps the two apart in the Ledger.
 - `routine.recap_to` and `routine.weekly_to` are the team address the Monday recap and the Friday
-  【週結】 go to. Until `recap_to` is set, `routine.recap_audience` decides who receives the Monday recap: `owner` (the account alone) or
+  【週結】 go to. Until `recap_to` is set, `routine.recap_audience` decides who receives the Monday recap: `owner` (the owner alone: `owner_account`, or `google_account` when that key is absent) or
   `team` (every address in `reporters`). A missing or unknown value means `owner`, so the team only
   ever receives a recap the owner switched on.
 - `routine.skills_block` (optional, `SKB-110`): `true` turns on the skill-update lines. The Wednesday
