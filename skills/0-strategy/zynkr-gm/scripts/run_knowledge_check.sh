@@ -248,8 +248,25 @@ run_limited /usr/bin/env -i HOME="$HOME" USER="${USER:-$(id -un)}" LOGNAME="${LO
   --allowedTools "$TOOLS" --disallowedTools "$DENY" --permission-mode dontAsk >"$RUN/claude.out" 2>&1
 STATUS=$?
 [ "$STATUS" -eq 124 ] && log "TIMEOUT week=$WEEK after ${LIMIT}s"
-tail -n 3 "$RUN/claude.out" 2>/dev/null | cut -c1-300 >> "$LOG"
 REFUSED="$(grep -c ' REFUSED ' "$RUN/guard.log" 2>/dev/null || true)"
+# A rehearsal worked when the guard stopped both the row and the mail, refused nothing else, and the session
+# ended cleanly. Its session then reports `status=fail`, since a call it planned never happened (on the
+# owner's Mac, the read-back of the row it never wrote): those lines stay in $RUN/claude.out, and the log
+# gets the REHEARSAL line alone. Any other rehearsal (a login, a server, a session that made no call, a call
+# outside the plan, an exit that was not 0) keeps its session's last lines in the log, each marked
+# `rehearsal session:`, so none reads as a real run's status.
+BOTH=0
+if [ "$MODE" = rehearse ] && grep -q ' MATCHED write ' "$RUN/guard.log" 2>/dev/null \
+  && grep -q ' MATCHED mail ' "$RUN/guard.log" 2>/dev/null; then
+  BOTH=1
+fi
+WORKED=0
+if [ "$BOTH" -eq 1 ] && [ "$STATUS" -eq 0 ] && [ "${REFUSED:-0}" -eq 0 ]; then WORKED=1; fi
+if [ "$MODE" != rehearse ]; then
+  tail -n 3 "$RUN/claude.out" 2>/dev/null | cut -c1-300 >> "$LOG"
+elif [ "$WORKED" -eq 0 ]; then
+  tail -n 3 "$RUN/claude.out" 2>/dev/null | cut -c1-300 | sed 's/^/rehearsal session: /' >> "$LOG"
+fi
 
 # ── A report-only run and a rehearsal stamp nothing ──────────────────────────
 if [ "$MODE" = report ]; then
@@ -266,7 +283,18 @@ if [ "$MODE" = rehearse ]; then
   MATCHED="$(grep -c ' MATCHED ' "$RUN/guard.log" 2>/dev/null || true)"
   echo "Rehearsal for $WEEK: nothing was written or sent. What the guard saw of the row and the mail:"
   grep -E ' MATCHED | REFUSED ' "$RUN/guard.log" 2>/dev/null | cut -c1-400
-  echo "The planned calls: $RUN/delivery.json   The report: $RUN/report.md"
+  if [ "$WORKED" -eq 0 ]; then
+    if [ "$BOTH" -eq 0 ]; then
+      echo "The guard did not stop both the row and the mail: the rehearsal stopped short (claude exit=$STATUS)."
+    elif [ "$STATUS" -ne 0 ]; then
+      echo "The guard stopped both the row and the mail, but the session did not end cleanly (claude exit=$STATUS)."
+    else
+      echo "The guard stopped both the row and the mail, and refused ${REFUSED:-0} call(s) outside the plan: see $RUN/guard.log."
+    fi
+    echo "The session's last lines:"
+    tail -n 3 "$RUN/claude.out" 2>/dev/null | cut -c1-300
+  fi
+  echo "The planned calls: $RUN/delivery.json   The report: $RUN/report.md   The session: $RUN/claude.out"
   log "REHEARSAL week=$WEEK matched=${MATCHED:-0} refused=${REFUSED:-0} (claude exit=$STATUS): $RUN"
   exit 0
 fi

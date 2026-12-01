@@ -8,8 +8,9 @@ is resolved BY HEADER TEXT, never by position. Recognised headers (case-insensit
 Extra/unknown columns are ignored; missing optional columns yield null.
 
 Selectors (one required):
-  --tracker 1.03            match if the id appears in the row's Tracker cell after splitting on
-                            "/ , ; 、 ， whitespace" and expanding ranges like "2.01–2.03" (same major only)
+  --tracker 1.03            match if the id appears anywhere in the row's Tracker cell, ranges like
+                            "2.01–2.03" expanded (same major only; their two ends always count), and
+                            full-width forms read as their ASCII ones, in the cell and in the argument
   --metric-substring Runway case-insensitive substring of the Metric cell (fallback for rows without a #)
 
 Output (JSON): {row_index (0-based), a1_row (1-based), actual_a1, asof_a1|null, source_a1|null,
@@ -23,6 +24,7 @@ import argparse
 import json
 import re
 import sys
+import unicodedata
 
 HEADER_ALIASES = {
     "function": ("function", "功能", "部門"),
@@ -36,9 +38,10 @@ HEADER_ALIASES = {
     "source": ("source", "來源"),
     "notes": ("notes", "note", "備註"),
 }
-ID_RE = re.compile(r"^\d+\.\d+$")
-RANGE_RE = re.compile(r"^(\d+)\.(\d+)\s*[–—\-~～→到]\s*(\d+)\.(\d+)$")
-SPLIT_RE = re.compile(r"[/,;、，\s]+")
+ID_FIND_RE = re.compile(r"\d+\.\d+", re.ASCII)
+# A range anywhere in a cell: two ids joined by a dash, a minus, a tilde, an arrow or 到, spaces allowed.
+# The cell is NFKC-normalised first, so full-width digits, dots, dashes and tildes read as ASCII.
+RANGE_RE = re.compile(r"(\d+)\.(\d+)\s*[-‐-―−~〜→到]\s*(\d+)\.(\d+)", re.ASCII)
 
 
 def col_letter(idx):
@@ -89,38 +92,33 @@ def resolve_columns(header):
     return cols
 
 
-def expand_ids(cell):
-    """'1.01/1.02/1.10' → {...}; '2.01–2.03' → {2.01,2.02,2.03}; ranges only within the same major."""
+def expand_ids(cell, max_span=None):
+    """Every tracker id a `Tracker #` cell names. '1.01/1.02/1.10' → {...}; '2.01–2.03' → {2.01,2.02,2.03},
+    ranges only within the same major (a range across majors gives its two ends). A range is found anywhere
+    in the cell, its two ends always count as written, and any other id counts wherever it stands, so
+    '2.01–2.03 · 2.05', '2.01－2.03 (P0)', '2.05（P0）' and '#2.05' read too. Full-width forms read as
+    ASCII. With max_span (the knowledge check sets it; the brief does not), a range wider than that, or
+    whose ends differ in width, gives its two ends only."""
     ids = set()
     if not cell:
         return ids
-    text = str(cell).strip()
-    # first split out slash/comma lists but keep range tokens intact (they contain a dash between two ids)
-    for tok in re.split(r"[/,;、，]+|\s{2,}", text):
-        tok = tok.strip()
-        if not tok:
-            continue
-        m = RANGE_RE.match(tok.replace(" ", ""))
-        if m:
-            maj1, min1, maj2, min2 = m.groups()
-            if maj1 == maj2:
-                width = max(len(min1), len(min2))
-                lo, hi = int(min1), int(min2)
-                for k in range(min(lo, hi), max(lo, hi) + 1):
-                    ids.add(f"{maj1}.{k:0{width}d}")
-            else:
-                ids.add(f"{maj1}.{min1}")
-                ids.add(f"{maj2}.{min2}")
-            continue
-        for sub in SPLIT_RE.split(tok):
-            sub = sub.strip()
-            if ID_RE.match(sub):
-                ids.add(sub)
+    text = unicodedata.normalize("NFKC", str(cell))
+
+    def take(m):
+        maj1, min1, maj2, min2 = m.groups()
+        ids.update((f"{maj1}.{min1}", f"{maj2}.{min2}"))
+        lo, hi = sorted((int(min1), int(min2)))
+        if maj1 == maj2 and (max_span is None or (len(min1) == len(min2) and hi - lo <= max_span)):
+            width = max(len(min1), len(min2))
+            ids.update(f"{maj1}.{k:0{width}d}" for k in range(lo, hi + 1))
+        return " "
+
+    ids.update(ID_FIND_RE.findall(RANGE_RE.sub(take, text)))
     return ids
 
 
 def norm_id(s):
-    return str(s).strip()
+    return unicodedata.normalize("NFKC", str(s)).strip()
 
 
 def locate(values, tracker=None, metric_substring=None):
@@ -207,6 +205,19 @@ def selftest():
     assert expand_ids("2.01–2.03") == {"2.01", "2.02", "2.03"}
     assert expand_ids("2.01-2.03, 4.01") == {"2.01", "2.02", "2.03", "4.01"}
     assert expand_ids("1.08 — 6.01") == {"1.08", "6.01"}   # cross-major → endpoints only
+    assert expand_ids("2.01–2.03 · 2.05") == {"2.01", "2.02", "2.03", "2.05"}   # a range inside a list
+    assert expand_ids("2.01－2.03 (P0)") == {"2.01", "2.02", "2.03"}   # full-width dash, a note after it
+    assert expand_ids("２．０１～２．０３") == {"2.01", "2.02", "2.03"}   # typed full width
+    assert expand_ids("2.01·2.02") == {"2.01", "2.02"} and expand_ids("—") == set()
+    assert len(expand_ids("2.01–2.30")) == 30                     # the brief reads any range in full
+    assert expand_ids("2.01–2.30", max_span=20) == {"2.01", "2.30"}   # too wide for the check: its two ends
+    assert expand_ids("2.01–2.030", max_span=20) == {"2.01", "2.030"}   # ends of different widths
+    assert expand_ids("2.01–2.03", max_span=20) == {"2.01", "2.02", "2.03"}
+    assert expand_ids("2.05（P0）") == {"2.05"} and expand_ids("#2.05") == {"2.05"}   # an id wherever it stands
+    assert expand_ids("2.01–2.03–2.05") == {"2.01", "2.02", "2.03", "2.05"}   # a chain keeps its last id
+    assert {"2.9", "2.10"} <= expand_ids("2.9–2.10")              # a range's ends count as written
+    r = locate(SAMPLE_VALUES, tracker="２．０２")                 # a full-width id reads as ASCII
+    assert r.get("row_index") == 3, r
     assert col_letter(0) == "A" and col_letter(25) == "Z" and col_letter(26) == "AA"
     assert "error" in locate([["Function", "Metric"]], tracker="1.03")
     print("kpi_locate selftest OK")

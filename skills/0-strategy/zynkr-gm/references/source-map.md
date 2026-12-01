@@ -16,7 +16,7 @@ Every source is addressed by its **role key** in the private config (`config.exa
 | `sources.knowledge_directory` | GM Knowledge Directory (Doc) | SOR precedence table + `核心文件` entries + `Maintenance` rules. The weekly knowledge check (`learn`) watches the 「誰說了算 SOR precedence」 block for change. | gov | weekly (`learn`) + on `modifiedTime` change | read | read |
 | `sources.org_taxonomy` | Org Taxonomy (Doc) | live tab "Org Taxonomy v2" — LOB 0–9 + DRIs. Owner resolution. | gov | monthly | read | read |
 | `sources.plan_docs.<lob>` | 7 function plans: `1.0` `2.0` `3.0` `4.0` `6.0` `7.0` `8.0` (Docs, single tab) | TOP "2026-08-06 Refresh — aligned to the H2 Planning Main Tracker" block only (P0/P1 tracker IDs + owner + optional date range; retired KPIs; 已定案/還在摸索 labels). Where a later "2026-08-10 Addendum" exists it wins over both. **No status lives here.** Body §1–§9 = May cut, superseded. Note: tracker `#` renumbered 2026-08-21 to match Org Taxonomy v2 — Tech = `6.x`, People = `7.x` (no translation needed; OKR-tracker `Tracker #` refs updated same day). 8.0 has no tracker rows; EAE (LOB 5) is tracked under 4.01. | 6 | on `modifiedTime` change only (key doc-watch on target IDs, not H2-folder shortcuts) | read | read |
-| `sources.eae_readme` | [3.0] Enterprise AI Enablement 企業 AI 診斷 — README (Doc) | 1-page pointer (五階段交付, consult-* chain, offering SOR link). Not a plan; no tracker rows of its own (EAE lives under 4.01). | 6 | on `modifiedTime` change | read | read |
+| `sources.eae_readme` | [3.0] 顧問部門：策略與方法論 — README (Doc; was the Enterprise AI Enablement README) | 1-page pointer (五階段交付, consult-* chain, offering SOR link). Not a plan; no tracker rows of its own (EAE lives under 4.01). | 6 | on `modifiedTime` change | read | read |
 | `sources.livestream_notes_folder` | 直播筆記 output folder (Drive folder) | Newest file `modifiedTime` only — health check that curate-livestream-transcripts ran this week. Never run it. | health | every run | list | list |
 | `sources.move_log` | GM knowledge move log (Sheet) | tab `Check log`: one row per weekly knowledge check (week · ran_at_utc · result · to_fix · to_review · not_checked · accepted · checks). The only thing `learn` writes. The Monday brief reads last week's row into block 08. | gov | written weekly by `learn`; read every run | read | read; one row a week |
 | `sources.core_folder` / `sources.h2_planning_folder` | Drive folders holding the 0-level originals / the H2 suite | folder listings for `learn`: an item the config does not point at is reported (a new period's folder shows up here first). | gov | weekly (`learn`) | — | list |
@@ -53,10 +53,37 @@ When the result is too big for one tool reply, the harness saves it to a file: s
 
 ## ⛔ Deprecated paths (from the 母本; respect, never resurrect)
 
+The 母本's 「常見過期路徑速查」 block (版本 2026-11-07), in English. When an older document names one of
+these, the line here wins, and the brief never cites the old path as current:
+
+- 「平台流程圖」 (the platform flowcharts) are gone and Lucid is retired (2026-11). Flows are drawn with
+  /ops-workflow-design: an Atlas workflow when the team or a client runs the flow, an HTML page drawing
+  otherwise.
+- The Drive copy of the Support KB is archived (2026-07-15). The live knowledge base is Atlas.
+- Skool is dropped. The community layer is LINE.
+- 「Zynkr AI 平台」 is 「Zynkr CRM」 again since 2026-09-26, at crm.zynkr.ai (the old address forwards).
+  簡報製作 (decks), 自動化 (automation) and 工作流程畫布 (the workflow canvas) left the product on 2026-09-16.
+- 「八週陪跑訓練營」 (the eight-week bootcamp) is now four weeks, named 「陪跑課」.
+- ConvertKit is renamed Kit. n8n, LangChain and a Custom GPT marketplace are not in the current stack.
+
+### Pricing (the GM's own line; the check does not watch it)
+
+Read from the 母本's list of sources of record at its top. That list sits outside the watched block, so
+the weekly check does not see it change: read it again when pricing moves. Atlas's two notes,
+`zynkr-service-offerings` and `b2b-enterprise-pricing`, are the source; the Drive offering sheet and the
+CRM catalog are copies. Retired tiers (Skool, Marketplace pricing, the old B2C tiers) stay retired.
+
+### Custom GPTs (the GM's own line)
+
+No Custom GPTs at all. The 母本 names only the Custom GPT marketplace idea; this rule is wider.
+
+### Paused or harvest-only in H2 (the GM's own lines; the 母本 does not carry them)
+
 - Knowledge-Management product line **paused for H2** (both B/C routes 放棄).
 - Career Development line = **harvest-only** (no new build).
-- No retired pricing tiers (Skool / Marketplace pricing, old B2C tiers) — pricing SOR is the offering sheet, not plan docs.
-- No Custom GPTs.
+
+Both are H2 decisions: read them again at the switch to 2027 H1. The check's `DATE_NEAR`, ahead of
+`constraints.h2_end`, names them.
 
 ## How to read a big doc
 

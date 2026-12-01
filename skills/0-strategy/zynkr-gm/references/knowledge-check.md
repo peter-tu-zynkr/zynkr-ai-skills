@@ -169,7 +169,9 @@ period's date and re-render the routine, or accept it if the brief should keep t
 ### `DATE_NEAR`
 
 To review. A `constraints.*_end` date is within `knowledge_check.warn_days` (45 by default). The
-tab, the blocks and the dates the skill pins belong to the period that ends then. Plan the switch.
+tab, the blocks and the dates the skill pins belong to the period that ends then. For a half's end
+(`h1_end`, `h2_end`), so does any line `source-map.md` keeps for that half alone (today, the two H2
+product lines under *Paused or harvest-only in H2*), and the fix names them. Plan the switch.
 Accepting it quiets it until the next mark (30, 14, then 7 days before the date).
 
 ### `BLOCK_NEWER`
@@ -260,7 +262,12 @@ The scripts run from the installed skill, `~/.claude/skills/zynkr-gm/`.
    writes nothing. Fix what is to fix. Accept what you have looked at.
 4. **A rehearsal.** `bash scripts/run_knowledge_check.sh --rehearse` plans the row and the mail and
    has the guard stop both once they match the plan. It prints what the guard saw. Nothing is
-   written or sent.
+   written or sent. When the guard has stopped both, refused nothing else, and the session ended
+   cleanly, the log gets one `REHEARSAL` line: the session's own last lines report the read-back of
+   a row it never wrote, so they stay in the run folder's `claude.out`. Any other rehearsal (a
+   login, a server, a session that made no call, a call outside the plan, an exit that was not 0)
+   says on the terminal which way it fell short, and the log also keeps its session's last lines,
+   each marked `rehearsal session:`.
 5. **The heartbeat.** Copy `scripts/com.zynkr.gm-knowledge-check.plist.tmpl` to
    `~/Library/LaunchAgents/com.zynkr.gm-knowledge-check.plist`, replacing `__HOME__` with your home
    folder. Then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.zynkr.gm-knowledge-check.plist`.

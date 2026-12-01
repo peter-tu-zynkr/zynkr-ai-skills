@@ -46,6 +46,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True        # /skill-sync compares this folder file by file: leave no __pycache__ in it
 import knowledge_hooks as kh          # noqa: E402
+import kpi_locate as kl               # noqa: E402
 import render_routine_prompt as rrp   # noqa: E402
 
 GW = "mcp__google-workspace__"
@@ -655,10 +656,18 @@ def md_table(md, first_header):
     return rows
 
 
+KPI_RANGE_MAX = 20   # a wider range in one `Tracker #` cell is a slip, not a plan
+
+
 def kpi_keys(pairs):
+    """The tracker numbers a `Tracker #` cell covers, read exactly as the brief's kpi_locate reads it (every
+    number written in the cell, a range such as 2.01–2.03 within one major, full-width forms as ASCII), with
+    one difference: a range wider than KPI_RANGE_MAX, or whose ends differ in width, gives its two ends only.
+    A slip such as 2.01–2.30 then shows as one new number instead of inventing the ones between and hiding a
+    row that went. A row with no number is keyed by the first word of its metric."""
     keys = set()
     for tracker, metric in pairs:
-        nums = re.findall(r"\d+\.\d+", tracker or "")
+        nums = kl.expand_ids(tracker or "", max_span=KPI_RANGE_MAX)
         if nums:
             keys.update(nums)
             continue
@@ -1122,8 +1131,10 @@ def check_dates(r):
                   "Set the next period's end date in %s and re-render the routine. If the brief should keep this date, accept it." % CONFIG_FILE, live=v)
         elif days <= warn:
             bucket = min(b for b in (7, 14, 30, warn) if days <= b)
+            half = (", and any line `source-map.md` keeps for this half alone (today, the two H2 product lines)"
+                    if re.fullmatch(r"h[12]_end", k) else "")
             r.add("DATE_NEAR", "constraints", k, "`constraints.%s` (%s) is %d days away. The blocks, tabs and dates the skill pins belong to the period that ends then." % (k, v, days),
-                  "Plan the switch to the next period: its tracker tab, its alignment blocks and its end dates. Then update the config and the pinned-block table. Accept this to hear of it again closer to the date.",
+                  "Plan the switch to the next period: its tracker tab, its alignment blocks and its end dates%s. Then update the config and the pinned-block table. Accept this to hear of it again closer to the date." % half,
                   live="%s:%d" % (v, bucket))
 
 
@@ -1731,6 +1742,17 @@ def selftest():
         seeded("KPI_UNMAPPED", live=lv, text="3.04")
         lv = copy(live0); lv["kpi"] = [row for row in lv["kpi"] if "Runway" not in " ".join(row)]
         seeded("KPI_GONE", live=lv, text="runway (a row with no tracker number)")
+        ok(kpi_keys([("2.01–2.03", "Builds")]) == {"2.01", "2.02", "2.03"}, "a range in a `Tracker #` cell covers the numbers inside it, as kpi_locate reads it")
+        ok(kpi_keys([("2.01·2.02", "Builds"), ("—", "Runway months")]) == {"2.01", "2.02", "word:runway"}, "numbers run together, and a row with no number, keep their reading")
+        lv = copy(live0); lv["kpi"] = [["Sales", "Builds", "2.01–2.03"] if "Builds" in row else row for row in lv["kpi"]]
+        got = codes(run(live=lv))[0]
+        ok(got == ["KPI_UNMAPPED"], "a dashboard range covers the mapped 2.02 inside it, so only 2.03 is new: %s" % got)
+        ok(kpi_keys([("2.01–2.03 · 2.05", "Builds"), ("２．０４", "Leads")]) == {"2.01", "2.02", "2.03", "2.04", "2.05"},
+           "a range inside a list, and a number typed full width, read as kpi_locate reads them")
+        ok(kpi_keys([("2.01–2.30", "Builds"), ("2.01–2.030", "Leads")]) == {"2.01", "2.30", "2.030"},
+           "a range too wide to be meant, or with ends of different widths, gives its two ends only")
+        for cell in ("2.05（P0）", "#2.05", "2.01–2.03–2.05", "2.01–2.03 · 2.05"):
+            ok(kpi_keys([(cell, "Builds")]) == kl.expand_ids(cell), "the check reads %s as the brief does" % cell)
         lv = copy(live0); lv["atlas"] = ["gm-brief", "seo-planner", "sales-manager"]
         seeded("SEED_SKILL_GONE", live=lv, text="`seo-writer`")
         lv = copy(live0); lv["atlas"] = ["gm-brief", "seo-planner", "seo-writer"]
@@ -1751,6 +1773,10 @@ def selftest():
         r, f = seeded("DATE_NEAR", cfg=cf, text="19 days away")
         near = copy(cfg0); near["constraints"]["q3_end"] = "2026-08-06"
         ok(next(x for x in judge(run(cfg=near))[0].findings if x["code"] == "DATE_NEAR")["sig"] != f["sig"], "a nearer date is a new finding even when accepted before")
+        ok("source-map.md" not in f["fix"], "a quarter's end does not point at the half's own lines: %s" % f["fix"])
+        cf = copy(cfg0); cf["constraints"]["h2_end"] = "2026-08-20"
+        h2 = [x for x in judge(run(cfg=cf))[0].findings if x["code"] == "DATE_NEAR" and x["subject"] == "h2_end"]
+        ok(len(h2) == 1 and "source-map.md" in h2[0]["fix"], "a half's end names the lines source-map.md keeps for that half")
 
         # accepted, until the live value changes
         lv = copy(live0); lv["folders"]["folder-core"].append(["Deck 2026", "file-deck", "application/pdf"])
