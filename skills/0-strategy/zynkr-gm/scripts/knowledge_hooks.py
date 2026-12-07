@@ -95,6 +95,18 @@ def call_list(doc):
     return [c for c in calls if isinstance(c, dict)] if isinstance(calls, list) else []
 
 
+def sent_form(call):
+    """The arguments the delivery's mail goes out with: its own, with `send`'s in their place. The
+    session copies the text mail and the guard sends the HTML one (SKB-174). Only the mail carries a
+    `send`, and it may change only the body and its format: anything else gives no sent form."""
+    if not (isinstance(call, dict) and call.get("id") == "mail" and call.get("tool") == T_MAIL):
+        return None
+    send, args = call.get("send"), call.get("args")
+    if not (isinstance(send, dict) and send and set(send) <= {"body", "body_format"} and isinstance(args, dict)):
+        return None
+    return dict(args, **send)
+
+
 def norm_args(tool, args):
     a = dict(args) if isinstance(args, dict) else {}
     if tool == T_WRITE and isinstance(a.get("values"), str):
@@ -110,11 +122,14 @@ def norm_args(tool, args):
 
 
 def find_call(calls, tool, args):
-    """The planned call this one is, or None. Arguments must be the planned ones, all of them."""
+    """The planned call this one is, or None. Arguments must be the planned ones, all of them: as the
+    session copies them, or as the guard sends them (the mail's `send`)."""
     got = norm_args(tool, args)
     for c in calls if isinstance(calls, list) else []:
-        if isinstance(c, dict) and isinstance(c.get("id"), str) and c.get("tool") == tool and norm_args(tool, c.get("args")) == got:
-            return c
+        if isinstance(c, dict) and isinstance(c.get("id"), str) and c.get("tool") == tool:
+            sent = sent_form(c)
+            if norm_args(tool, c.get("args")) == got or (sent and norm_args(tool, sent) == got):
+                return c
     return None
 
 
@@ -151,6 +166,17 @@ def mail_noted(plan, run):
     except OSError:
         return False
     return any(n.startswith(week + "-") and os.path.exists(os.path.join(here, n, "mail.sent")) for n in names)
+
+
+def mail_format(run):
+    """How this run's mail went out: `html` (the guard's swap was made), `plain` (it was not, so the
+    copied text went), or `?` when the run's note cannot be read."""
+    try:
+        with open(os.path.join(run, "mail.sent"), encoding="utf-8") as f:
+            word = (f.read().split(" ", 2) + ["", ""])[1]
+    except OSError:
+        return "?"
+    return word if word in ("html", "plain") else "?"
 
 
 def first_difference(want, got):
@@ -235,10 +261,15 @@ def guard(event, run):
     Every decision is logged first: a decision that cannot be logged is not made."""
     ok, reason, label = decide(event, run)
     tool = event.get("tool_name") if isinstance(event, dict) else None
+    sent = None
+    if ok and label == "mail":           # the plan's own mail goes out, the HTML in the copied text's place
+        sent = sent_form(find_call(call_list(load(run, "delivery.json")), tool, event.get("tool_input")))
     if label.startswith("rehearsal-"):
         line = "MATCHED %s %s (rehearsal: the call was not made)" % (label[len("rehearsal-"):], tool)
     else:
         line = "ALLOW %s %s" % (label, tool) if ok else "REFUSED %s — %s" % (tool, reason)
+        if sent:
+            line += " (handed to the tool as %s)" % sent.get("body_format", "?")   # before the send: the receipt says what went
     try:
         if run:                          # no run folder: nothing was allowed, and there is nowhere to log
             # one decision, one line: a line break in a tool's name or arguments cannot start a second line
@@ -251,8 +282,11 @@ def guard(event, run):
         return 2, None, reason
     if label == "toolsearch":            # it reads and writes nothing: no decision of the guard's own
         return 0, None, None
-    return 0, json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
-                                                 "permissionDecisionReason": "gm-knowledge-check: a planned call (%s)" % label}}), None
+    out = {"hookEventName": "PreToolUse", "permissionDecision": "allow",
+           "permissionDecisionReason": "gm-knowledge-check: a planned call (%s)" % label}
+    if sent:
+        out["updatedInput"] = sent       # Claude Code calls the tool with this input in place of the model's
+    return 0, json.dumps({"hookSpecificOutput": out}), None
 
 
 GUARD_LIMIT = 20                         # seconds; the hook's own limit in settings.json is longer
@@ -318,7 +352,8 @@ def capture(event, run):
     sent = ok and is_delivery and call["id"] == "mail"
     if sent:
         # The week's note goes first: whatever fails after this line, no second mail goes out this week.
-        stamp = "%s %s\n" % (utc_now(), one_line(canonical(event.get("tool_response")), 200))
+        fmt = "html" if args.get("body_format") == "html" else "plain"
+        stamp = "%s %s %s\n" % (utc_now(), fmt, one_line(canonical(event.get("tool_response")), 200))
         try:
             if mailed_stamp(plan):
                 write_atomic(mailed_stamp(plan), stamp)
@@ -581,6 +616,55 @@ def selftest():
         ok(r.returncode == 2 and b"already sent" in r.stderr, "that note refuses a second mail in the same run")
         ok(raw("guard", json.dumps(mail_ev).encode(), env4["2026-W47-b"]).returncode == 2, "and in the week's next run")
         ok(raw("guard", json.dumps(mail_ev).encode(), env4["2026-W48-a"]).returncode == 0, "the next week's run may send its own mail")
+
+        # SKB-174: the session copies the text mail; the guard sends the plan's HTML in its place
+        run5, state5 = os.path.join(tmp, "run5"), os.path.join(tmp, "state5")
+        os.makedirs(run5)
+        os.makedirs(state5)
+        env5 = dict(os.environ, **{ENV_RUN: run5})
+        html = '<div style="color:#0F0F0E">第 1 項｜分頁不見了？</div>'
+        m5 = dict(m, send={"body": html, "body_format": "html"})
+        sent5 = dict(m["args"], body=html, body_format="html")
+
+        def deliver5(mail):
+            for doc, data in (("plan.json", dict(plan, state_dir=state5)), ("delivery.json", {"calls": [w, rb, mail]})):
+                with open(os.path.join(run5, doc), "w", encoding="utf-8") as f:
+                    json.dump(data, f)
+            for gone in (os.path.join(state5, "2026-W47.mailed"), os.path.join(run5, "mail.sent")):
+                if os.path.exists(gone):
+                    os.remove(gone)
+
+        def swap5(args):
+            r = hook("guard", {"hook_event_name": "PreToolUse", "tool_name": T_MAIL, "tool_input": args}, env5)
+            return r.returncode, (json.loads(r.stdout)["hookSpecificOutput"] if r.returncode == 0 else {})
+
+        deliver5(m5)
+        ok(sent_form(m5) == sent5 and sent_form(m) is None, "the mail's sent form is its own arguments with `send`'s in their place")
+        code, out = swap5(m["args"])
+        ok(code == 0 and out.get("permissionDecision") == "allow" and out.get("updatedInput") == sent5, "the copied text mail is allowed, and goes out as the HTML: %s" % sorted(out))
+        code, out = swap5(dict(m["args"], subject=" " + m["args"]["subject"].replace(" ", "  ")))
+        ok(code == 0 and out["updatedInput"]["subject"] == m["args"]["subject"], "what goes out is the plan's own text, never the copy")
+        ok(swap5(sent5) == (0, out), "the HTML form itself is the same planned mail")
+        ok(swap5(dict(sent5, body=html.replace("分頁", "表格")))[0] == 2, "an HTML body other than the plan's is refused")
+        ok(swap5(dict(m["args"], body_format="html"))[0] == 2 and swap5(dict(sent5, body_format="plain"))[0] == 2, "the text sent as HTML, or the HTML as text, is refused")
+        ok(" ALLOW mail %s (handed to the tool as html)" % T_MAIL in open(os.path.join(run5, "guard.log"), encoding="utf-8").read(), "the log says the guard handed the tool the HTML")
+        hook("capture", {"hook_event_name": "PostToolUse", "tool_name": T_MAIL, "tool_input": sent5, "tool_response": "Email sent! Message ID: h1"}, env5)
+        ok(os.path.exists(os.path.join(state5, "2026-W47.mailed")) and mail_format(run5) == "html", "the HTML mail stamps the run and the week, as html")
+        ok(load(os.path.join(run5, "results"), "mail.json")["input"]["body_format"] == "html", "its saved input is what went out")
+        ok(swap5(m["args"])[0] == 2 and swap5(sent5)[0] == 2, "then the week's second mail is refused, in either form")
+        # were the swap not made, the copied text goes out, and it is the week's one mail all the same
+        deliver5(m5)
+        hook("capture", {"hook_event_name": "PostToolUse", "tool_name": T_MAIL, "tool_input": m["args"], "tool_response": "Email sent! Message ID: p1"}, env5)
+        ok(os.path.exists(os.path.join(state5, "2026-W47.mailed")) and mail_format(run5) == "plain", "a mail that went out as the text stamps the week too, as plain")
+        ok(mail_format(os.path.join(tmp, "nope")) == "?", "no note, no format")
+        # a `send` changes the mail's body and its format only, and only the mail's
+        wide = dict(m, send={"body": html, "body_format": "html", "to": "someone@example.com"})
+        ok(sent_form(wide) is None and sent_form(dict(m, send={})) is None and sent_form(dict(w, send={"body": html})) is None
+           and sent_form(dict(m, id="write", send={"body": html})) is None, "a `send` with another key, an empty one, or on another call is no sent form")
+        deliver5(wide)
+        code, out = swap5(m["args"])
+        ok(code == 0 and "updatedInput" not in out, "such a `send` is ignored: the mail goes as copied")
+        ok(swap5(dict(m["args"], to="someone@example.com", body=html, body_format="html"))[0] == 2, "and the recipient it names is never allowed")
     print("knowledge_hooks.py selftest: all checks passed (%d)" % checks)
     return 0
 

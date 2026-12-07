@@ -22,13 +22,17 @@ difference. **It is report-only (SKB-153): it changes no source, no skill file a
   read what comes back.
 - **Two hooks hold the fence** (`knowledge_hooks.py`). `guard` runs before every tool call and
   refuses whatever the plan does not list: another file, another range, any write but the one log
-  row, any mail but the one report. `capture` saves each result as the tool returned it and hands
+  row, any mail but the week's one mail, which goes out as the planned HTML (*The mail*, below).
+  `capture` saves each result as the tool returned it and hands
   the session a one-line stub in its place, so no document passes through the model.
 - **The guard's yes is the only yes.** The session's own allow list names the tool loader and
   nothing else, so a planned call runs only because the guard allowed that one call. A guard that
   cannot judge a call refuses it: an event it cannot read, a log it cannot write, a crash, a hang.
   Each run uses its own copy of the hooks, kept in the run folder, so a sync of the skill in the
-  middle of a run changes nothing for that run.
+  middle of a run cannot leave the session with half a fence. The scripts themselves run from the
+  installed skill. A sync between a run's plan and its compare can therefore pair an older fence
+  with a newer compare: in the week a version that changes the mail is synced, that run's one mail
+  can go out as plain text, and its log line says `format=?` (*The mail*).
 - **The script judges.** `knowledge_check.py compare` reads only the saved files. The same drift
   therefore gives the same finding every week, in the same words.
 - **Unknown is not fine.** A call that was not made, failed for a passing reason, or came back in a
@@ -118,11 +122,15 @@ Three lists, in this order:
   brief reads by name is missing, the routine runs an old prompt. These cannot be accepted.
 - **TO REVIEW**: something appeared or changed that the skill does not know yet. A new tab, a new
   item in a watched folder, a newer dated block, an end date that has passed. Either fix it or
-  accept it. Items that name a later year than the period the config is set for come first.
+  accept it.
 - **NOT CHECKED**: a read failed or was not made. Unknown, not fine.
 
 The result is `unverified` when anything is not checked, else `drift` when anything is to fix or
 to review, else `clean`.
+
+**A finding's number is its place in the mail**: the mail's groups in order, the higher 影響
+first within each (*The mail*). The report, `mail.txt` and `findings.json` keep that number, so
+「接受 3–5」 names the same items in all of them. Each run numbers its findings anew.
 
 **Names are printed as the source writes them.** A full-width bracket stays full-width and a
 circled number stays circled, so a name copied from the report into the config is the name the
@@ -136,8 +144,7 @@ them.
 **Accepting.** The first run reports everything the skill does not know, and there is no silent
 baseline. The owner reads the list once and accepts what is expected:
 `python3 scripts/knowledge_check.py accept 3 4 7`, or `accept --review` for every finding that is
-to review. A grouped line's numbers can be typed as it prints them: `accept 3–4 7` (a hyphen
-works too). An accepted finding is kept in `~/.config/zynkr/gm-knowledge.json` with a fingerprint of
+to review. Numbers can be typed as the mail prints them: `accept 3–5 7` (a hyphen works too). An accepted finding is kept in `~/.config/zynkr/gm-knowledge.json` with a fingerprint of
 the live value behind it. It stays quiet while that value stays the same, and comes back when it
 changes. Accepting is done in a session by the owner. An unattended run never accepts.
 
@@ -350,10 +357,78 @@ the check did not run, and the brief says so. When its read of the Sheet was cut
 the tab, it says the log was not readable instead. That is the alarm for a Mac that was off all weekend
 or a job that gave up: the check sends no notice of its own.
 
-The mail goes to the GM only when the result is not `clean`, at most once a week. Its subject is
-`[GM Knowledge Check] <week> · N to fix · N to review`, plus `· N not checked` when there are any.
-It is plain text. Findings of one kind share a line there. The full list is in the run's
-`report.md` on the laptop, and `python3 scripts/knowledge_check.py report` prints it.
+### The mail
+
+The mail goes to the GM only when the result is not `clean`, at most once a week. `check_mail.py`
+writes it from the run's findings (SKB-174), in 繁體中文 and in the house's HTML: inline styles, the
+brand palette, Orange once, on the first card that needs a look first. Its subject keeps the English
+prefix the Monday brief looks for, then counts the items: `[GM Knowledge Check] <week> · N 件先看 ·
+N 件要你定 · N 件照建議就好`, each part only when it has an item. A read that was not checked counts
+under 先看.
+
+The findings sit on cards, as the decision-framework skill sorts decisions. A card holds one
+finding, or every finding of one kind: per sheet or folder for new tabs and files, and per pinned
+heading for newer blocks. A tab or a block that the skill's own files name, not the config, is a
+card of its own, answered `改技能`, since the fix is a skill change:
+
+| Group | Its cards | The owner's reply |
+|---|---|---|
+| 先看這裡 | what the brief reads now is wrong, or was not read: every finding to fix, and a period that has ended | the words on the card: `改設定 N`, or `改技能 N` for what the skill's files name |
+| 只有你知道的事 | the answer turns on a fact only the owner holds, such as whether a file belongs to a later period | one reply for each answer, both on the card |
+| 你來拍板 | a judgment that changes what the brief reads, or how | the words on the card |
+| 點一下就好 | low impact, with a recommendation the session can carry out | `照建議做`, once, for the whole group |
+
+Within a group the higher 影響 goes first. Every card carries its question, 影響 and 把握, the
+recommendation, the items it covers, why, what happens if the owner goes the other way, and the
+words to answer with (回信寫); the text form carries the same. A name with a character a screen
+hides is printed spelled out, as the report prints it, and the card says so. A read that failed
+says why, and a tab longer than its `max_rows`, or a read the check cannot use, is marked as one
+that fails every week until someone acts. A finding's number is its place in the mail, the same in
+the run's `mail.txt`, `findings.json` and `report.md`, so `接受 3–5` names the same items
+everywhere. `findings.json` also records each finding's group and recommended reply (`ask`): that
+is what `照建議做` does.
+
+**Answering.** The owner replies to the mail, one card a line, in the words the cards print:
+`接受 3–5`, `改設定 9–14`, `照建議做`. `/zynkr-gm learn` opens only what a search of Sent lists,
+so mail from anyone else is never read, and runs `knowledge_check.py reply` on the messages as the
+mail tool returned them, headers and all. `reply` reads a message only when it comes from the
+address the check mail went to and was sent to that address, answers a mail (In-Reply-To, or a
+subject that starts `Re:`), is not a forward, names the run's week in its subject, and does not
+carry the check's own heading outside quote marks. A message whose recipients are not shown (a
+thread view prints none) is left out, so the session opens each message by itself. It names each
+message it leaves out. It reads the replies oldest first, so the owner can correct an answer by
+replying again: the later word on a number wins, and `reply` says what changed. A line counts only
+when it is reply words alone, a list mark allowed in front (`1. 接受 1–2`); the quoted mail under a
+reply and everything below a signature line (`-- `) are not read. A reply word among other words
+(`我不接受 3`) is unclear: the session asks about it. The owner's other lines are kept as notes,
+and a number that such a line or a note names is held, whatever an answer says of it. `reply`
+changes nothing. It prints each answer's numbers, checked against the run and each with its card's
+line, with `照建議做` opened into its group's own answers. It holds back a number answered two ways
+in one reply, and something to fix answered `接受`. It names the numbers the mail does not have,
+and says so when no reply was read or none holds reply words. The session then carries the answers
+out inside their gates (`SKILL.md` → *`learn`*). Replies are read only when the mail goes to the
+account's own address, the default: a reply from another mailbox is not in this account's Sent.
+
+**Which run a reply answers.** A mail's numbers are those of the run that sent it, and every run
+numbers its findings anew. `reply --week <week>` and `report --week <week>` pick the run that sent
+that week's mail. A run folder that sent a mail is kept 15 days from the send, past the 14 days the
+Sent search looks back; when it is gone, `reply` says so, and the owner answers a fresh report. Words
+the owner types in the session answer the report they read: `--typed` with `--run <its folder>`.
+
+**A long mail.** Gmail shows about the first 102 KB of a message and folds the rest behind a link
+at its foot. A mail whose HTML passes 100,000 bytes says so at its top, so the cards past the fold
+are not missed.
+
+**How the HTML gets out.** The session copies the mail's text form (`mail.txt`, the same cards as
+plain text), as it copies every planned argument. The delivery's mail call carries the HTML under
+`send`, and the guard, once the copy matches, hands the tool the plan's own subject with the HTML
+body (`updatedInput`). Were the swap ever not made, the copied text goes out instead: still the
+week's one mail, and the run's log line says `format=plain` in place of `format=html`. A run whose
+hooks are older than the swap (a skill sync landed between its plan and its compare) sends the
+text the same way, and its log line says `format=?`. The next run is whole again.
+
+The English report, one finding a line with its fix, stays in the run's `report.md` on the laptop,
+and `python3 scripts/knowledge_check.py report` prints it under the mail's cards.
 
 ## Install (once, on the owner's Mac)
 
@@ -403,7 +478,7 @@ row back and found it equal to the row it meant to write.
 | What | Where |
 |---|---|
 | State: stamps and the newest run folders | `~/.local/state/zynkr/gm-knowledge-check/` |
-| A run folder: plan, the run's copy of the hooks, saved results, guard log, report | `…/runs/<week>-<time>/` (the newest four are kept; they hold document text, so the folder is private to the user) |
+| A run folder: plan, the run's copy of the hooks, saved results, guard log, report | `…/runs/<week>-<time>/` (the newest four are kept, `knowledge_check.keep_runs`, and one that sent a mail for 15 days from the send, so a reply can still be read against its numbers; they hold document text, so the folder is private to the user) |
 | The log | `~/Library/Logs/zynkr-gm-knowledge-check.log` |
 | What was accepted | `~/.config/zynkr/gm-knowledge.json` |
 
