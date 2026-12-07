@@ -1,21 +1,21 @@
-# LOB → instrument-skills (H2 2026)
+# LOB → instrument-skills
 
 ## Read Atlas, not this list
 
 **What skills exist is not written down here.** It is read at run time from Zynkr Atlas:
 `list_artifacts` on the `zynkr-atlas` MCP server, called with **no `type`** (`type: "skill"` hides the
 orchestrators Atlas lists as agents), lists every approved skill and agent with its category, and the
-category is the LOB number (see `source-map.md` → *Which skills exist*). So "which skills does 3.0
-Operations have" is one listing, read for category 3.
+category is the LOB number (see `source-map.md` → *Which skills exist*). So "which skills does
+Operations have" is one listing, read for that LOB's category.
 
 This file holds only what Atlas **cannot** tell you, and which therefore has to be curated:
 
 1. **Chain order** — Atlas lists skills; it does not say `seo-program-planner` runs before
    `seo-article-pipeline`, or that the consult-* chain has a fixed sequence.
-2. **Which skill moves which tracker item** — the mapping from an H2 P0/P1 number to an instrument.
+2. **Which skill moves which tracker item** — the mapping from a P0/P1 item number to an instrument.
 3. **Gaps** — a skill that does not exist cannot appear in Atlas. Only a human notices absence.
-4. **Tracker numbering quirks** — none since the 2026-08-21 renumber: tracker `#` now matches the LOB number (Tech = `6.x`, People = `7.x`).
-   5.0 Product and 8.0 Finance have no tracker rows.
+4. **Tracker numbering quirks** — where a tracker `#` does not follow its LOB number, and which LOBs
+   have no tracker rows.
 
 Atlas does not record a skill's Skill Map page or team, so "which team runs this skill" is a question
 for the Skill Map pages: say so rather than guess, and never answer it from this file.
@@ -25,6 +25,24 @@ skill-finder (5.01) answers *which skill for an arbitrary task*. When the two di
 whether a skill exists, **Atlas wins and this file is stale** — say so in the brief rather than
 quietly trusting the table below. Never add a skill name here to fill a gap: a new skill merged on
 the workbench but not yet approved in Atlas is not an instrument yet.
+
+## The table is one period's
+
+The table is keyed by tracker item number, and item numbers are reused between periods. So it sits
+in a marked block, stamped with the period it was curated for. **Use it only while that stamp is the
+config's `period.id`.** When the stamp differs:
+
+- use nothing from the table: no item-to-instrument mapping, no chain, no gap;
+- name instruments from Atlas's listing for the item's LOB (its `category`), read what each hands
+  off to with `get_context`, and say in the brief's evidence line that the curated mapping is not
+  rebuilt for this period;
+- say once in block 08: `period notes: lob-skills-seed.md describes <stamp>, not <period.id>`.
+
+The boundary table and the one-writer rule further down are not part of it. They hold in any period.
+
+<!-- period:start 2026H2 -->
+Tracker numbering quirks: none since the 2026-08-21 renumber. Tracker `#` now matches the LOB number
+(Tech = `6.x`, People = `7.x`). 5.0 Product and 8.0 Finance have no tracker rows.
 
 ⚠️ The columns below name skills as of 2026-08-17. Treat them as a curated reading, not as the
 registry.
@@ -40,6 +58,7 @@ registry.
 | 6.0 Tech & Platform (tracker 6.x) | P0 6.02 使用 Zynkr 並擴展功能 · 6.03 業務團隊分潤系統; P1 6.01 課程平台 | shipping gates for the product repos (SKB-057–060) → eng-preflight · eng-migration-guard · eng-verify · eng-ship-watch; meta / tooling for the skill pipeline: zynkr-skills · skill-sourcer · skill-triager · skill-qa · skill-publish · eng-find-skills · agent-browser (Vercel / Supabase plugin skills exist runtime-only) | platform build / ops (deploy, incident, 分潤 billing) — no builder skill |
 | 7.0 People & Talent (tracker 7.x) | P0 7.01 KPI 制度; P2 7.03 Training | zynkr-recruiter + recruiter-* (hiring); cv-customizer · career-consult (candidate side); training-* for 7.03 | 7.01 KPI / performance (zynkr-gm partly fills the metering) · org design · onboarding |
 | 8.0 Finance / 9.0 Legal | not in tracker | **zero skills**; runway meter = zynkr-gm reading `sources.finance_ledger` (the Sheet, not the stalled accounting app); monthly close = `/zynkr-accounting` | everything (accounting lives in the app, not a skill) |
+<!-- period:end -->
 
 Refresh cadence: the *existence* half needs no refresh — it is read from Atlas every run. The
 curated half (chain order · item→instrument mapping · gaps) is kept by hand. `learn` does not
@@ -53,7 +72,7 @@ Category 0 now has two weeklies, and they are not the same artifact. Do not answ
 
 | Ask | Owner |
 |---|---|
-| 「GM 週報 / 這週重點 / 本週 focus / 本月重點 / 哪些 P0 delay 了 / H2 進度盤點 / KPI off-target」, runway, the founder brief | **zynkr-gm** (this skill) |
+| 「GM 週報 / 這週重點 / 本週 focus / 本月重點 / 哪些 P0 delay 了 / 半年進度盤點 / KPI off-target」, runway, the founder brief | **zynkr-gm** (this skill) |
 | 「tracker 同步 / Team Weekly 的 tracker 區塊 / 誰該被 nudge / snapshot the tracker」 | `planning-tracker-sync` (0.09) |
 | 「週報」 bare, "weekly report", the Monday cron on the course project | `project-status-update` (3.09) |
 | The team's weekly loop: Monday `#週報` posts, the Thursday meeting's decisions, the Monday `【週報】WB m/d` team recap, the Friday 【待核准】 tracker approvals, and the Weekly Ledger behind them | `zynkr-ops-weekly` (3.19, SKB-044). zynkr-gm only **reads** its Ledger (§3.1b) |

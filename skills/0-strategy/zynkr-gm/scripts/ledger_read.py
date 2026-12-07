@@ -10,9 +10,12 @@ week k (counted from `sources.ledger.epoch_week`) owns `Weeks` row 2+k, `Snapsho
 
     ledger_read.py plan  --epoch 2026-W40 --today 2026-10-12
         -> the brief's week, the week it looks back on (last week) and the one Weeks range to read
-    ledger_read.py weeks --epoch E --today D --ledger ID <saved Weeks result>
+    ledger_read.py weeks --epoch E --today D --ledger ID [--cycle C --tracker T] <saved Weeks result>
         -> last week's beat health, approval state, the snapshot weeks to use as --prev and for
-           STALLED, and every block range to read next (each <= 50 rows)
+           STALLED, and every block range to read next (each <= 50 rows). --cycle is the config's
+           period.id and --tracker its sources.main_tracker.id: a week stamped with another cycle or
+           tracker file is history (SKB-173). It is never chosen as --prev or for STALLED, and
+           `period` says so, because item numbers are reused between periods.
     ledger_read.py rows  --week W --items N --ledger ID <saved Snapshot page>...
         -> that week's snapshot as derive_state.py rows (JSON array on stdout)
     ledger_read.py block --kind decisions|harvest|proposals|reports|updates --week W --epoch E --ledger ID <saved page>...
@@ -184,7 +187,8 @@ def plan(epoch, today):
     lo, hi, rng = weeks_range(last_week, epoch)        # refuses a last week before the epoch
     return {"brief_week": this_week, "last_week": last_week, "weeks_range": rng,
             "call": "read_sheet_values(spreadsheet_id=<sources.ledger.id>, range_name=%r) -> save the result "
-                    "verbatim, then run: ledger_read.py weeks --epoch %s --today %s --ledger <id> <file>"
+                    "verbatim, then run: ledger_read.py weeks --epoch %s --today %s --ledger <id> "
+                    "--cycle <period.id> --tracker <sources.main_tracker.id> <file>"
                     % (rng, epoch, today.isoformat())}
 
 
@@ -193,7 +197,23 @@ def snapshot_ok(row):
     return row[1] == "ok" and row[5].isdigit() and row[6].isdigit() and row[7].isdigit()
 
 
-def weeks(epoch, today, sid, text):
+def differs(row, cycle, tracker):
+    """How a Weeks row's stamps differ from the period asked for, in words; "" when they do not
+    (SKB-173). A value that is not given is not compared."""
+    parts = []
+    if cycle is not None and row[3] != cycle:
+        parts.append("cycle %s, not %s" % (row[3] or "(none)", cycle))
+    if tracker is not None and row[4] != tracker:
+        parts.append("another tracker file")
+    return " and ".join(parts)
+
+
+def in_period(row, cycle, tracker):
+    """A Weeks row belongs to the period asked for when its cycle and its tracker file are the ones given."""
+    return not differs(row, cycle, tracker)
+
+
+def weeks(epoch, today, sid, text, cycle=None, tracker=None):
     p = plan(epoch, today)
     last_week = p["last_week"]
     lo, hi, rng = weeks_range(last_week, epoch)
@@ -225,10 +245,17 @@ def weeks(epoch, today, sid, text):
     else:
         approval = "no proposals recorded"
 
+    # A snapshot of another period is history: its item numbers may mean other items today.
+    other = sorted((wk for wk, (_n, r) in by_week.items() if snapshot_ok(r) and not in_period(r, cycle, tracker)),
+                   key=monday)
+
+    def usable(r):
+        return snapshot_ok(r) and in_period(r, cycle, tracker)
+
     # --prev: the week before last (so CHANGED covers last week plus the weekend); else last week
     prev = None
     for cand in (shift(last_week, -1), last_week):
-        if cand in by_week and snapshot_ok(by_week[cand][1]):
+        if cand in by_week and usable(by_week[cand][1]):
             prev = cand
             break
     # STALLED: the newest snapshot at least 14 days old
@@ -236,7 +263,7 @@ def weeks(epoch, today, sid, text):
     for wk in sorted(by_week, key=monday, reverse=True):
         r = by_week[wk][1]
         at = parse_date(r[2])
-        if snapshot_ok(r) and at and (today - at).days >= STALLED_MIN_AGE_DAYS:
+        if usable(r) and at and (today - at).days >= STALLED_MIN_AGE_DAYS:
             stall = wk
             break
 
@@ -253,12 +280,36 @@ def weeks(epoch, today, sid, text):
     for kind, (tab, _size, col, _h) in BLOCKS.items():
         a, b = block_rows(kind, last_week, epoch)
         reads[kind] = {"week": last_week, "ranges": pages(tab, a, b, col)}
+    before = shift(last_week, -1)
+
+    def why(wk):
+        if wk in other:
+            return "%s's snapshot belongs to another period (%s)" % (wk, differs(by_week[wk][1], cycle, tracker))
+        return "no snapshot for %s" % wk
+
+    if prev == before:
+        prev_note = None
+    elif prev:
+        prev_note = "%s; CHANGED is measured from %s" % (why(before), prev)
+    elif before in other or last_week in other:
+        prev_note = "%s; %s; CHANGED is not measured" % (why(before), why(last_week))
+    else:
+        prev_note = "no snapshot for %s or %s; CHANGED is not measured" % (before, last_week)
+
+    period = None
+    if cycle is not None or tracker is not None:
+        if not (row[3] or row[4]):
+            where = "unknown"                 # no snapshot stamped the week, so nothing says which period it is
+        else:
+            where = "this" if in_period(row, cycle, tracker) else "other"
+        period = {"cycle": cycle, "last_week": where, "last_week_cycle": row[3] or None, "other_weeks": other,
+                  "note": None if where != "other" else
+                  "%s is stamped with %s: its snapshot is not compared, and its proposals, decisions and updates "
+                  "are history. Never match them to this period's tracker rows by #."
+                  % (last_week, differs(row, cycle, tracker))}
     return {"brief_week": p["brief_week"], "last_week": last_week, "weeks_row": row_no,
-            "health": health, "approval": approval,
-            "prev_note": None if prev == shift(last_week, -1) else
-            ("no snapshot for %s; CHANGED is measured from %s" % (shift(last_week, -1), prev) if prev else
-             "no snapshot for %s or %s; CHANGED is not measured" % (shift(last_week, -1), last_week)),
-            "stalled_available": stall is not None, "reads": reads}
+            "health": health, "approval": approval, "prev_note": prev_note,
+            "stalled_available": stall is not None, "period": period, "reads": reads}
 
 
 # ── rows: a snapshot week -> derive_state rows ───────────────────────────────
@@ -345,6 +396,8 @@ def main(argv=None):
     ap.add_argument("--week")
     ap.add_argument("--items", type=int)
     ap.add_argument("--kind", choices=sorted(BLOCKS))
+    ap.add_argument("--cycle", help="weeks: the config's period.id; a week stamped otherwise is history")
+    ap.add_argument("--tracker", help="weeks: the config's sources.main_tracker.id; a week of another file is history")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
     if a.selftest:
@@ -354,7 +407,7 @@ def main(argv=None):
         if a.cmd == "plan":
             out = plan(a.epoch, today)
         elif a.cmd == "weeks":
-            out = weeks(a.epoch, today, a.ledger, read(a.files[0]))
+            out = weeks(a.epoch, today, a.ledger, read(a.files[0]), cycle=a.cycle, tracker=a.tracker)
         elif a.cmd == "rows":
             out = rows(a.week, a.items, a.ledger, [read(f) for f in a.files])
         elif a.cmd == "block":
@@ -441,6 +494,38 @@ def selftest():
           ["snapshot", "rollup", "decisions", "propose", "apply"])
     check("proposals ranges", w["reads"]["proposals"]["ranges"], ["Proposals!A82:O121"])
     check("prev note empty", w["prev_note"], None)
+
+    # SKB-173: a week stamped with another cycle or tracker file is history
+    check("no period asked: nothing said about it", w["period"], None)
+    wp = weeks(E, date(2026, 10, 19), SID, t, cycle="2026H2", tracker="T")
+    check("this period: the same prev", wp["reads"]["prev"]["week"], "2026-W41")
+    check("this period: the same stall", wp["reads"]["stall"]["week"], "2026-W40")
+    check("this period: last week is this period's", (wp["period"]["last_week"], wp["period"]["note"]), ("this", None))
+    wo = weeks(E, date(2026, 10, 19), SID, t, cycle="2027H1", tracker="T")
+    check("another cycle: no prev, no stall", (wo["reads"]["prev"], wo["reads"]["stall"], wo["stalled_available"]),
+          (None, None, False))
+    check("another cycle: the weeks are named", wo["period"]["other_weeks"], ["2026-W40", "2026-W41", "2026-W42"])
+    check("another cycle: last week is history", wo["period"]["last_week"], "other")
+    check("another cycle: the note names both cycles",
+          "2026-W42 is stamped with cycle 2026H2, not 2027H1:" in wo["period"]["note"], True)
+    check("another cycle: the prev note says why", wo["prev_note"],
+          "2026-W41's snapshot belongs to another period (cycle 2026H2, not 2027H1); "
+          "2026-W42's snapshot belongs to another period (cycle 2026H2, not 2027H1); CHANGED is not measured")
+    wt = weeks(E, date(2026, 10, 19), SID, t, cycle="2026H2", tracker="T2")
+    check("another tracker file: no prev", (wt["reads"]["prev"], wt["period"]["last_week"]), (None, "other"))
+    check("another tracker file: the note says which stamp differs",
+          wt["period"]["note"].startswith("2026-W42 is stamped with another tracker file:"), True)
+    wb = weeks(E, date(2026, 10, 19), SID, t, cycle="2027H1", tracker="T2")
+    check("another cycle and another file: both are named",
+          "stamped with cycle 2026H2, not 2027H1 and another tracker file:" in wb["period"]["note"], True)
+    # the first week of a new period: the old period's snapshots are skipped, the new one's is used
+    mixed = rows_w[:2] + [[c if i != 3 else "2027H1" for i, c in enumerate(rows_w[2])]]
+    wm = weeks(E, date(2026, 10, 19), SID, _result(SID, "Weeks!A2:T4", mixed), cycle="2027H1", tracker="T")
+    check("a new period's first week: prev is last week", wm["reads"]["prev"]["week"], "2026-W42")
+    check("a new period's first week: the prev note", wm["prev_note"],
+          "2026-W41's snapshot belongs to another period (cycle 2026H2, not 2027H1); CHANGED is measured from 2026-W42")
+    check("a new period's first week: no snapshot old enough yet", wm["stalled_available"], False)
+    check("a new period's first week: last week is this period's", wm["period"]["last_week"], "this")
 
     # the first brief after the Ledger began: only W40 exists → CHANGED from W40, no STALLED yet
     t2 = _result(SID, "Weeks!A2:T3", [wrow("2026-W40", "2026-10-02T18:31:01+08:00", 55, 2),

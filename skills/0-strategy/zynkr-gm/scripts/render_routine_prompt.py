@@ -2,8 +2,12 @@
 """render_routine_prompt.py — fill a prompt/brief template from a JSON config.
 
 Placeholders: {{dotted.key.path}} resolved against the JSON config (nested dicts; list items by
-index, e.g. {{owners.0.name}} or {{owners[0].name}}). Dict/list values render as compact JSON;
-scalars as text (true/false/null in JSON form). Built-ins: {{today}} (system-local ISO date),
+index, e.g. {{owners.0.name}} or {{owners[0].name}}). A `*` step reads one key of every child of a
+dict: {{docs.*.id}} is {child: its id}, so the prompt carries that key and nothing else the children
+hold; it is unresolved when a child lacks the key, and the list names that child's own path
+(docs.<child>.id). Dict/list values render as compact JSON,
+without their note keys (`$…`, `_…`) and kept pointers (`…_archived`), at every level; scalars as
+text (true/false/null in JSON form); a string's line endings become `\\n`. Built-ins: {{today}} (system-local ISO date),
 {{today_tpe}} (ISO date in Asia/Taipei), {{now_tpe}} (ISO datetime, minute precision, Asia/Taipei),
 {{iso_week}} (YYYY-Www, Asia/Taipei).
 
@@ -20,7 +24,7 @@ import json
 import re
 import sys
 
-PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z0-9_][A-Za-z0-9_.\-\[\]]*)\s*\}\}")
+PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z0-9_][A-Za-z0-9_.\-\[\]*]*)\s*\}\}")
 _MISSING = object()
 
 
@@ -44,10 +48,61 @@ def builtins(now_tpe=None):
 
 
 def lookup(config, path):
-    """Resolve 'a.b.0.c' / 'a.b[0].c' against nested dict/list. Returns _MISSING when absent."""
-    tokens = [t for t in re.split(r"\.|\[|\]", path) if t != ""]
-    cur = config
-    for t in tokens:
+    """Resolve 'a.b.0.c' / 'a.b[0].c' against nested dict/list. Returns _MISSING when absent.
+    A `*` step reads the rest of the path in every child of a dict and returns {child: value}, without
+    notes and kept pointers. It is _MISSING when a child has no such value: a set is read whole.
+    A child written as a bare string is its own `id` (see _child)."""
+    return _resolve(config, _tokens(path))
+
+
+def _tokens(path):
+    return [t for t in re.split(r"\.|\[|\]", path) if t != ""]
+
+
+def lacking(config, path):
+    """The paths to name when `path` does not resolve. A path with a `*` step gives one path for each
+    child that lacks the rest (`a.*.id` -> `a.<child>.id`), so the reader sees which entry to fill.
+    Any other path, and a `*` that does not stand on a dict, is given back as written."""
+    tokens = _tokens(path)
+    if "*" not in tokens:
+        return [path]
+    i = tokens.index("*")
+    head, rest = _resolve(config, tokens[:i]), tokens[i + 1:]
+    if not isinstance(head, dict) or not rest:
+        return [path]
+    out = []
+    for k, v in head.items():
+        if is_note(k):
+            continue
+        got = _child(v, rest)
+        if got is _MISSING or got is None:
+            out += [".".join(tokens[:i] + [k, sub]) for sub in lacking(v, ".".join(rest))]
+    return out or [path]
+
+
+def _child(v, rest):
+    """One child's value for the rest of a `*` path. A child written as a bare string is its own `id`:
+    the short form of an entry, an id or the word `none`, which the knowledge check reads the same way.
+    So `a.*.id` takes such a child as it stands, and any other key of it is missing."""
+    if isinstance(v, str) and rest == ["id"]:
+        return v
+    return _resolve(v, rest)
+
+
+def _resolve(cur, tokens):
+    for i, t in enumerate(tokens):
+        if t == "*":
+            if not isinstance(cur, dict):
+                return _MISSING
+            out = {}
+            for k, v in cur.items():
+                if is_note(k):
+                    continue
+                got = _child(v, tokens[i + 1:])
+                if got is _MISSING or got is None:
+                    return _MISSING
+                out[k] = got
+            return out
         if isinstance(cur, dict):
             if t in cur:
                 cur = cur[t]
@@ -63,14 +118,29 @@ def lookup(config, path):
     return cur
 
 
+def is_note(key):
+    """A key the prompt never prints: a note (`$…`, `_…`) or a kept pointer (`…_archived`)."""
+    return isinstance(key, str) and (key.startswith(("$", "_")) or key.endswith("_archived"))
+
+
+def printable(v):
+    """A dict or list as the prompt prints it: notes and kept pointers dropped at every level."""
+    if isinstance(v, dict):
+        return {k: printable(x) for k, x in v.items() if not is_note(k)}
+    if isinstance(v, list):
+        return [printable(x) for x in v]
+    return v
+
+
 def to_text(v):
     if isinstance(v, str):
-        return v
+        # One kind of line ending, so a prompt read back from the routine compares line by line.
+        return v.replace("\r\n", "\n").replace("\r", "\n")
     if isinstance(v, bool) or v is None:
         return json.dumps(v)
     if isinstance(v, (int, float)):
         return str(v)
-    return json.dumps(v, ensure_ascii=False, separators=(", ", ": "))
+    return json.dumps(printable(v), ensure_ascii=False, separators=(", ", ": "))
 
 
 def render(template, config, extra=None):
@@ -86,8 +156,7 @@ def render(template, config, extra=None):
         if v is _MISSING and key in ctx_builtins:
             v = ctx_builtins[key]
         if v is _MISSING or v is None:
-            if key not in missing:
-                missing.append(key)
+            missing.extend(k for k in lacking(config, key) if k not in missing)
             return m.group(0)
         return to_text(v)
 
@@ -103,7 +172,7 @@ Runway floor: {{kpi.runway_floor_months}} months; draft_only={{routine.draft_onl
 """
 SAMPLE_CONFIG = {
     "account": "gm@example.com",
-    "sources": {"main_tracker": {"id": "<tracker-sheet-id>", "tab": "H2 專案項目"}},
+    "sources": {"main_tracker": {"id": "<tracker-sheet-id>", "tab": "專案項目"}},
     "owners": [{"name": "Peter"}, {"name": "Bea"}],
     "guardrails": ["never edit tracker", "draft-only when unattended"],
     "kpi": {"runway_floor_months": 6},
@@ -114,7 +183,7 @@ SAMPLE_CONFIG = {
 def selftest():
     text, missing = render(SAMPLE_TEMPLATE, SAMPLE_CONFIG)
     assert missing == [], missing
-    assert "Account: gm@example.com" in text and "tab H2 專案項目" in text, text
+    assert "Account: gm@example.com" in text and "tab 專案項目" in text, text
     assert "First owner: Peter / Bea" in text, text
     assert 'Guardrails: ["never edit tracker", "draft-only when unattended"]' in text, text
     assert "Runway floor: 6 months; draft_only=true" in text, text
@@ -126,6 +195,32 @@ def selftest():
     # config may override a built-in
     text3, m3 = render("{{today}}", {"today": "2026-01-01"})
     assert text3 == "2026-01-01" and m3 == []
+    # a dict is printed without its notes and kept pointers, at every level (SKB-173)
+    docs = {"$note": "x", "a": {"id": "A", "_why": "n"}, "b_archived": {"id": "B"}, "c": [{"id": "C", "$n": 1}]}
+    text4, m4 = render("{{docs}} {{docs.b_archived.id}}", {"docs": docs})
+    assert text4 == '{"a": {"id": "A"}, "c": [{"id": "C"}]} B' and m4 == [], text4
+    # one kind of line ending in a string value
+    text5, _ = render("{{s}}", {"s": "one\r\ntwo\rthree"})
+    assert text5 == "one\ntwo\nthree", repr(text5)
+    # a `*` step: one key of every child, and nothing else the children hold (SKB-173)
+    plans = {"$children": "any", "lob_1": {"id": "A", "title": "Plan one", "owner": "Bea"}, "lob_2": {"id": "none"}, "lob_9_archived": {"id": "Z"}}
+    text6, m6 = render("{{plans.*.id}}", {"plans": plans})
+    assert text6 == '{"lob_1": "A", "lob_2": "none"}' and m6 == [], text6
+    text7, m7 = render("{{plans.*.id}} {{plans.*.tab}} {{empty.*.id}} {{s.*.id}}", {"plans": dict(plans, lob_3={"title": "no id"}), "empty": {"$note": "x"}, "s": "text"})
+    # a child without the key fails the whole set, and the list names that child
+    assert m7 == ["plans.lob_3.id", "plans.lob_1.tab", "plans.lob_2.tab", "plans.lob_3.tab", "s.*.id"], m7
+    assert text7 == "{{plans.*.id}} {{plans.*.tab}} {} {{s.*.id}}", text7
+    text8, m8 = render("{{a.*.b.c}}", {"a": {"x": {"b": {"c": 1}}, "y": {"b": {"c": [2]}}}})
+    assert text8 == '{"x": 1, "y": [2]}' and m8 == [], text8
+    _, m9 = render("{{a.*.b.*.c}} {{a.*.b.*.c}}", {"a": {"x": {"b": {"p": {"c": 1}, "q": {}}}, "y": {"b": "text"}}})
+    assert m9 == ["a.x.b.q.c", "a.y.b.*.c"], m9      # each named once, as deep as the config goes
+    assert lacking({"a": 1}, "a.b") == ["a.b"] and lacking({}, "a.*") == ["a.*"]
+    # a child written as a bare string is its own id: `none` switches it off, as the knowledge check reads it
+    short = {"plans": {"lob_1": {"id": "A"}, "lob_2": "none", "lob_3": "B"}}
+    text10, m10 = render("{{plans.*.id}}", short)
+    assert text10 == '{"lob_1": "A", "lob_2": "none", "lob_3": "B"}' and m10 == [], (text10, m10)
+    _, m11 = render("{{plans.*.title}}", short)
+    assert m11 == ["plans.lob_1.title", "plans.lob_2.title", "plans.lob_3.title"], m11   # only `id` has the short form
     print("render_routine_prompt selftest OK")
     return 0
 

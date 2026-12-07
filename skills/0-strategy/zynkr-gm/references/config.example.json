@@ -6,13 +6,37 @@
   "gm_name": "<the GM's first name, as the brief addresses them>",
   "brief_language": "en",
   "$brief_language_note": "The brief body is English prose. Strings copied from a source (tracker item names, 狀態 values, tab names, doc titles, column headers, people's names) stay VERBATIM in their original script and are glossed once — the reader has to match them in a Sheet. See references/brief-template.md § Language.",
+  "period": {
+    "$note": "The period the brief reports on, a half-year of two quarters. At a switch, edit this block and the period-bound sources (references/config.README.md → Switching to a new period), then re-render the routine's prompt. The values here are one example period.",
+    "id": "2026H2",
+    "$id_note": "The Weekly Ledger's cycle id for the period: copy it from ~/.config/zynkr/ops-weekly.json sources.main_tracker.cycle. A Ledger week stamped with another cycle is history and is not compared.",
+    "name": "H2",
+    "end": "2026-12-31",
+    "quarters": [
+      { "name": "Q3", "end": "2026-09-30", "target_column": "Q3 target" },
+      { "name": "Q4", "end": "2026-12-31", "target_column": "Q4 target" }
+    ],
+    "$quarters_note": "Exactly two, in order; the second ends with the period. target_column is that quarter's header in the KPI sheet's tables. The brief counts to the first end that is today or later.",
+    "blocks": {
+      "vms_v2": "H2 2026 alignment",
+      "integrated_refresh": "2026-07-28 Refresh (v2)",
+      "plan_docs": "2026-08-06 Refresh",
+      "plan_docs_also": "2026-08-10 Addendum"
+    },
+    "$blocks_note": "The heading each strategy Doc pins for the period, as the Doc writes it. plan_docs is the block every plan Doc carries; plan_docs_also is a later dated addendum. The word none switches a block off.",
+    "facts": "<the period's thesis, levers, biggest build and bets, in one line; the brief treats them as already verified>",
+    "guardrails": "<the period's own guardrails, such as a hiring freeze; the prompt prints them between the runway floor and the burn cap>",
+    "open_decisions": "<the strategy-level decisions still open, separated by semicolons; block 06 lists them>",
+    "paused": "<lines of business paused or harvest-only for the period; local runs read it>",
+    "evidence": "<which function sheet or tool is evidence for which tracker items, by item number; local runs read it>"
+  },
   "sources": {
     "$title_note": "Every source may carry \"title\": the file's name as it is today. It is optional. The knowledge check reports a rename against it, and a rename often marks a new period.",
-    "vms_v2": { "id": "<doc-id>", "type": "doc", "authoritative_section": "H2 2026 alignment" },
-    "integrated_refresh": { "id": "<doc-id>", "type": "doc", "authoritative_section": "2026-07-28 Refresh (v2)" },
+    "vms_v2": { "id": "<doc-id>", "type": "doc" },
+    "integrated_refresh": { "id": "<doc-id>", "type": "doc" },
     "main_tracker": { "id": "<sheet-id>", "type": "sheet", "tab": "H2 專案項目", "columns": ["#", "主類別", "子類別", "項目（正規化）", "重要", "緊急", "Priority", "負責人", "協助者", "開始", "結束", "狀態", "備註"], "status_vocab": ["未開始", "進行中", "放棄", "完成", "暫停"], "$note": "status_vocab observed 2026-08-24; 完成 and 放棄 are terminal. A value outside this list surfaces as UNKNOWN_STATUS — update this list, derive_state.py KNOWN_STATUSES and the routine prompt together. columns is the header row, in order: the knowledge check reports when the tab's header no longer starts with it. Optional: status_column (default 狀態) and max_rows (default 200) for that check." },
-    "ops_weekly": { "id": "<doc-id>", "type": "doc", "tab": "每週事項 2026" },
-    "okr_kpi_tracker": { "id": "<sheet-id>", "type": "sheet", "tabs": { "okrs": "OKRs", "kpi_dashboard": "KPI Dashboard" }, "$note": "Optional: max_rows (default 50), how far down the KPI Dashboard tab the knowledge check reads. The check says so when the tab is longer." },
+    "ops_weekly": { "id": "<doc-id>", "type": "doc", "tab": "每週事項 2026", "sections": "#Team update / discuss · #Demand Marketing (##Branding, content marketing & community — one heading from the Oct 22, 2026 block on; older blocks have ##Branding and ##Content marketing & community apart) · #Sales · #Operation (##Operation BAU & event — event list with Accupass links + 報名人數) · # Knowledge product (course timeline checklist) · # AI enablement · Tech product · People · Finance", "pull": "everything under `#Team update`; the event list under `#Operation` with 報名人數; the course timeline checklist under `#Knowledge product`", "$note": "tab: the Doc tab that holds this year's weekly blocks; keep it first in the Doc, because the cloud read starts at the top. sections: the skeleton every weekly block follows, as the Doc writes its headings. pull: what the brief takes from the newest block and from which section. Both are printed into the routine's prompt as they stand." },
+    "okr_kpi_tracker": { "id": "<sheet-id>", "type": "sheet", "tabs": { "okrs": "OKRs", "kpi_dashboard": "KPI Dashboard", "initiatives_stale_mirror": "Initiatives Q3-Q4" }, "$note": "tabs.initiatives_stale_mirror is the tab the brief ignores (a stale copy of the tracker); leave the key out when the sheet has none. The two target columns are named in period.quarters. Optional: max_rows (default 50), how far down the KPI Dashboard tab the knowledge check reads. The check says so when the tab is longer." },
     "ops_heal_tracker": { "id": "<sheet-id>", "type": "sheet", "tabs": { "fixes": "修復清單", "decisions": "待決事項" } },
     "course_tracker": { "id": "<sheet-id>", "type": "sheet", "tab": "專案管理總表" },
     "finance_ledger": { "id": "<sheet-id>", "type": "sheet", "never_write": true, "tabs": { "monthly_summary": "Monthly Summary", "transactions": "Transactions", "income": "Income", "costs": "Costs", "financial_model": "Financial Model" }, "runway_read": { "one_off_ids": [], "$one_off_ids_note": "Transactions ids the GM ruled one-off (income or cost). Backed out of their month's net before averaging. Keyed by id, never by note text. Notes live on Transactions; Income/Costs are QUERY views." }, "$note": "THE books — runway/burn source. Cash = cumulative `total` at the last closed month in Monthly Summary, NOT a bank balance. Burn = mean `net` over constraints.burn_window, one_off_ids backed out. Read-only: appends belong to /zynkr-accounting, and the Financial Model tab holds spilled array formulas that break on write." },
@@ -21,7 +45,8 @@
     "move_log": { "id": "<sheet-id>", "type": "sheet", "$note": "The GM's own log Sheet. The weekly knowledge check writes one row a week to its `Check log` tab (references/knowledge-check.md → Install) and nothing else." },
     "onboarding_master": { "id": "<doc-id>", "type": "doc", "never_write": true },
     "plan_docs": {
-      "$note": "One H2 plan Doc per LOB, keyed lob_<n>_0. A retired LOB's Doc may keep its pointer under lob_<n>_0_archived, which nothing reads.",
+      "$note": "One plan Doc per LOB for the period. Any set of keys is read (lob_<n>_0 here), and the routine's prompt prints each key with its id, so a new LOB set needs no skill change. A retired Doc may keep its pointer under <key>_archived, which nothing reads.",
+      "$children": "any",
       "lob_1_0": { "id": "<doc-id>", "type": "doc" },
       "lob_2_0": { "id": "<doc-id>", "type": "doc" },
       "lob_3_0": { "id": "<doc-id>", "type": "doc" },
@@ -35,7 +60,8 @@
     "ledger": { "id": "<sheet-id>", "type": "sheet", "epoch_week": "2026-W40", "$note": "[3.3] Weekly Ledger — machine-owned by zynkr-ops-weekly (SKB-044); READ-ONLY here. Copy id and epoch_week from ~/.config/zynkr/ops-weekly.json sources.ledger; never change epoch_week (it fixes every week's rows)." },
     "livestream_notes_folder": { "id": "<folder-id>", "type": "folder" },
     "core_folder": { "id": "<folder-id>", "type": "folder" },
-    "h2_planning_folder": { "id": "<folder-id>", "type": "folder" }
+    "planning_folder": { "id": "<folder-id>", "type": "folder" },
+    "$none_note": "A source the period does not have: set its id to the word none. The brief skips it and says so once, and the knowledge check does not read it. Not allowed for main_tracker, ops_weekly, ledger, okr_kpi_tracker, finance_ledger and move_log."
   },
   "people": {
     "Peter": "gm@example.com",
@@ -59,10 +85,7 @@
     "books_stale_days": 30,
     "burn_cap_ntd_per_month": 100000,
     "burn_window": null,
-    "$burn_window_note": "One of trailing_3 | trailing_6 | trailing_6_ex_oneoff. Null means UNRULED — the brief must print every candidate runway rather than choose. With lumpy revenue the window choice can move runway across runway_floor_months, so this is a GM ruling, not a default.",
-    "q3_end": "2026-09-30",
-    "h2_end": "2026-12-31",
-    "$end_dates_note": "The period's end dates, YYYY-MM-DD: the brief's two clocks count to them. The knowledge check reports any key here that ends in _end once it is near (knowledge_check.warn_days) and once it has passed."
+    "$burn_window_note": "One of trailing_3 | trailing_6 | trailing_6_ex_oneoff. Null means UNRULED — the brief must print every candidate runway rather than choose. With lumpy revenue the window choice can move runway across runway_floor_months, so this is a GM ruling, not a default."
   },
   "knowledge_check": {
     "$note": "The weekly knowledge check (/zynkr-gm learn; references/knowledge-check.md). Report-only. It writes one row a week to the `Check log` tab of sources.move_log and mails the first of recipients (or mail_to) only when something drifted.",

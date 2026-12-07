@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """derive_state.py — derive GM states (ENDS_SOON / OVERDUE / UNDATED / CHANGED / PROPOSE_DONE) from Main Tracker rows.
 
-Input: JSON array of row dicts as read from the Main Tracker tab 「H2 專案項目」, keys exactly:
+Input: JSON array of row dicts as read from the Main Tracker tab the config names
+(`sources.main_tracker.tab`), keys exactly:
   "#","主類別","子類別","項目（正規化）","重要","緊急","Priority","負責人","協助者","開始","結束","狀態","備註"
 (the alias "項目" is accepted for the item column). Category header rows (id like "1.0" or
 empty 項目) are skipped.

@@ -2,9 +2,13 @@
 """kpi_locate.py — find the row + A1 cells for one metric on the OKR & KPI Tracker `KPI Dashboard` tab.
 
 Input: values.json — the 2-D array returned by read_sheet_values for the whole tab.
-The header row (default row 0; auto-detected as the first row containing "Metric" or "Tracker")
-is resolved BY HEADER TEXT, never by position. Recognised headers (case-insensitive contains):
-  Function · Metric · Tracker # · Q3 target · Q4 target · Actual · Owner · As of · Source · Notes
+The header row is found, not assumed: the first of the top ten rows whose cells name an Actual column
+and a Metric or Tracker column. A note above the table that only mentions one of those words is not
+it. Its columns are resolved BY HEADER TEXT, never by position. Recognised headers (case-insensitive contains):
+  Function · Metric · Tracker # · Actual · Owner · As of · Source · Notes
+The period's target columns are named by the caller, never typed here: --target-column "<header>", once
+per column, from the config's period.quarters[].target_column. Without it, every header that ends in
+`target` counts, left to right.
 Extra/unknown columns are ignored; missing optional columns yield null.
 
 Selectors (one required):
@@ -14,7 +18,8 @@ Selectors (one required):
   --metric-substring Runway case-insensitive substring of the Metric cell (fallback for rows without a #)
 
 Output (JSON): {row_index (0-based), a1_row (1-based), actual_a1, asof_a1|null, source_a1|null,
-                notes_a1|null, tracker, metric, owner, function, q3_target, q4_target, actual,
+                notes_a1|null, tracker, metric, owner, function, actual,
+                targets: [{column, a1|null, value}] in the order asked for,
                 also: [other matching 0-based row indexes]}
 Exit 1 with {"error": ...} when nothing matches or a required column is missing.
 
@@ -30,8 +35,6 @@ HEADER_ALIASES = {
     "function": ("function", "功能", "部門"),
     "metric": ("metric", "指標", "kpi"),
     "tracker": ("tracker", "tracker #", "追蹤", "#"),
-    "q3": ("q3 target", "q3"),
-    "q4": ("q4 target", "q4"),
     "actual": ("actual", "實際"),
     "owner": ("owner", "負責人"),
     "asof": ("as of", "asof", "as-of", "as_of", "更新日"),
@@ -55,17 +58,34 @@ def col_letter(idx):
 
 
 def find_header_row(values):
+    """The header row's index. Of the top ten rows whose cells name an Actual column and a Metric or
+    Tracker column, it is the one that names the most columns, a cell that is exactly a column's name
+    counting before one that only holds the word; the first such row when two are level. So a title or
+    a note above the table is not the header, even one that holds two of those words (`KPI Dashboard`
+    beside `Actuals as of …`; the live sheet opens with a note). When no row holds both, the first row
+    that mentions Metric or Tracker, as before, else row 0: locate() then says which column is missing."""
+    best, loose = None, None
     for i, row in enumerate(values[:10]):
+        cols, exact = _resolve(row)
+        if "actual" in cols and ("metric" in cols or "tracker" in cols):
+            score = (len(exact), len(cols))
+            if best is None or score > best[0]:
+                best = (score, i)
         joined = " ".join(str(c) for c in row).lower()
-        if "metric" in joined or "tracker" in joined:
-            return i
-    return 0
+        if loose is None and ("metric" in joined or "tracker" in joined):
+            loose = i
+    return best[1] if best else (loose or 0)
 
 
 def resolve_columns(header):
     """Map logical keys → column index by header text. Three passes: exact, startswith, contains;
-    each column is claimed at most once, so 'Q3 target' cannot also serve as 'Actual'."""
-    cols, claimed = {}, set()
+    each column is claimed at most once, so one column never serves two keys."""
+    return _resolve(header)[0]
+
+
+def _resolve(header):
+    """resolve_columns' work, and with it the keys a cell names exactly (find_header_row weighs them)."""
+    cols, claimed, exact = {}, set(), set()
     lowered = [str(h).strip().lower() for h in header]
     for mode in ("exact", "prefix", "contains"):
         for key, aliases in HEADER_ALIASES.items():
@@ -86,10 +106,12 @@ def resolve_columns(header):
                     if hit:
                         cols[key] = j
                         claimed.add(j)
+                        if mode == "exact":
+                            exact.add(key)
                         break
                 if key in cols:
                     break
-    return cols
+    return cols, exact
 
 
 def expand_ids(cell, max_span=None):
@@ -121,7 +143,23 @@ def norm_id(s):
     return unicodedata.normalize("NFKC", str(s)).strip()
 
 
-def locate(values, tracker=None, metric_substring=None):
+def target_columns(header, cols, names=None):
+    """The sheet's target columns as [(header text, index or None)], in the order asked for.
+    With names (the config's period.quarters[].target_column) each is matched to a header cell, case and
+    outer spaces ignored; a name the sheet does not have gives None. Without names, every header that ends
+    in `target` counts, left to right. A column another key already holds is never a target."""
+    lowered = [str(h).strip().lower() for h in header]
+    taken = set(cols.values())
+    if names:
+        out = []
+        for name in names:
+            key = str(name).strip().lower()
+            out.append((str(name).strip(), next((j for j, h in enumerate(lowered) if h == key and j not in taken), None)))
+        return out
+    return [(str(header[j]).strip(), j) for j, h in enumerate(lowered) if h.endswith("target") and j not in taken]
+
+
+def locate(values, tracker=None, metric_substring=None, targets=None):
     if not values:
         return {"error": "empty values"}
     hrow = find_header_row(values)
@@ -164,7 +202,10 @@ def locate(values, tracker=None, metric_substring=None):
         "row_index": i, "a1_row": i + 1,
         "actual_a1": a1("actual"), "asof_a1": a1("asof"), "source_a1": a1("source"), "notes_a1": a1("notes"),
         "tracker": cell("tracker"), "metric": cell("metric"), "owner": cell("owner"), "function": cell("function"),
-        "q3_target": cell("q3"), "q4_target": cell("q4"), "actual": cell("actual"),
+        "actual": cell("actual"),
+        "targets": [{"column": name, "a1": f"{col_letter(j)}{i + 1}" if j is not None else None,
+                     "value": str(row[j]).strip() if j is not None and j < len(row) else ""}
+                    for name, j in target_columns(header, cols, targets)],
         "columns": {k: col_letter(v) for k, v in cols.items()},
         "also": hits[1:],
     }
@@ -188,6 +229,19 @@ def selftest():
     r = locate(SAMPLE_VALUES, tracker="1.03")
     assert r.get("row_index") == 1 and r["a1_row"] == 2 and r["actual_a1"] == "F2", r
     assert r["asof_a1"] is None and r["source_a1"] is None and r["owner"] == "Peter", r
+    assert r["targets"] == [{"column": "Q3 target", "a1": "D2", "value": "1/wk"},
+                            {"column": "Q4 target", "a1": "E2", "value": "1/wk"}], r   # found by their ending
+    # another period's sheet: the columns are the ones the caller names (SKB-173)
+    other = [["Function", "Metric", "Tracker #", "Q1 target", "Q2 target", "Actual", "Owner"],
+             ["1.0 Marketing", "Cadence", "1.03", "2", "5", "", "Peter"]]
+    r2 = locate(other, tracker="1.03", targets=["Q1 target", "q2 TARGET "])
+    assert [(t["column"], t["a1"], t["value"]) for t in r2["targets"]] == [("Q1 target", "D2", "2"), ("q2 TARGET", "E2", "5")], r2
+    assert r2["actual_a1"] == "F2" and r2["owner"] == "Peter", r2
+    r2 = locate(other, tracker="1.03", targets=["Q3 target", "Q2 target"])      # a name the sheet does not have
+    assert [(t["a1"], t["value"]) for t in r2["targets"]] == [(None, ""), ("E2", "5")], r2
+    r2 = locate(other, tracker="1.03", targets=["Actual"])                      # never a column another key holds
+    assert r2["targets"] == [{"column": "Actual", "a1": None, "value": ""}], r2
+    assert "q3_target" not in r and "q3" not in r["columns"], r
     r = locate(SAMPLE_VALUES, tracker="1.10")
     assert r.get("row_index") == 2 and r["actual_a1"] == "F3", r
     r = locate(SAMPLE_VALUES, tracker="2.02")           # inside range 2.01–2.03
@@ -220,6 +274,22 @@ def selftest():
     assert r.get("row_index") == 3, r
     assert col_letter(0) == "A" and col_letter(25) == "Z" and col_letter(26) == "AA"
     assert "error" in locate([["Function", "Metric"]], tracker="1.03")
+    # a note above the table that mentions a header word is not the header, and A1 cells stay the sheet's
+    noted = [["Rebased to the Main Tracker. Every metric below maps to a Tracker # (see the Notes column)."], []] + SAMPLE_VALUES
+    assert find_header_row(noted) == 2 and find_header_row(SAMPLE_VALUES) == 0 and find_header_row([["Metric only"], ["x"]]) == 0
+    r = locate(noted, tracker="1.03")
+    assert r.get("row_index") == 3 and r["actual_a1"] == "F4" and [t["a1"] for t in r["targets"]] == ["D4", "E4"], r
+    one_cell = [["Metric | Tracker # | Actual, all in one cell"]] + SAMPLE_VALUES
+    assert find_header_row(one_cell) == 1, "one cell cannot be three columns"
+    # a title row that holds two of the words is not the header: the row that names the most columns is
+    titled = [["KPI Dashboard", "", "Actuals as of Nov"], [], ["Function", "Metric", "Tracker #", "Actual"], ["Ops", "Runway", "", "7"]]
+    assert find_header_row(titled) == 2, find_header_row(titled)
+    r = locate(titled, metric_substring="Runway")
+    assert r["a1_row"] == 4 and r["actual_a1"] == "D4", r
+    # and of two rows that name as many, the one whose cells are the names themselves
+    level = [["KPI dashboard", "actuals to date"], ["Metric", "Actual"], ["Runway", "7"]]
+    assert find_header_row(level) == 1, find_header_row(level)
+    assert find_header_row([["Metric", "Actual"], ["Metric", "Actual"], ["Runway", "7"]]) == 0, "two level rows: the first"
     print("kpi_locate selftest OK")
     return 0
 
@@ -230,6 +300,9 @@ def main(argv=None):
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--tracker", help='tracker id, e.g. "1.03"')
     g.add_argument("--metric-substring", help='case-insensitive substring of the Metric cell, e.g. "Runway"')
+    ap.add_argument("--target-column", action="append", metavar="HEADER",
+                    help="a target column's header, once per column, from the config's period.quarters[].target_column "
+                         "(default: every header that ends in `target`)")
     ap.add_argument("--selftest", action="store_true", help="run embedded sample and exit 0/1")
     args = ap.parse_args(argv)
     if args.selftest:
@@ -246,7 +319,7 @@ def main(argv=None):
         values = json.load(fh)
     if isinstance(values, dict):  # tolerate the raw API envelope {"values": [...]}
         values = values.get("values", [])
-    r = locate(values, tracker=args.tracker, metric_substring=args.metric_substring)
+    r = locate(values, tracker=args.tracker, metric_substring=args.metric_substring, targets=args.target_column)
     json.dump(r, sys.stdout, ensure_ascii=False, indent=2)
     print()
     return 1 if "error" in r else 0

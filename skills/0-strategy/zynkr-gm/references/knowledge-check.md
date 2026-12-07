@@ -3,9 +3,10 @@
 This skill's knowledge sits in three places:
 
 1. **The private config** (`~/.config/zynkr/gm.json`): file ids, tab names, column names, the status
-   vocabulary, the period's end dates.
-2. **The reference files**: the blocks and tabs they pin by name (`source-map.md`,
-   `routine-prompt.tmpl`), the KPI rows (`kpi-map.md`), the skills named per LOB (`lob-skills-seed.md`).
+   vocabulary, and the period (`period`): its name, its end dates and the headings it pins.
+2. **The reference files**: the tabs they name (`source-map.md`, `routine-prompt.tmpl`), and the
+   notes they keep for one period, each inside a marked block: what each source's files look like
+   (`source-map.md`), the KPI rows (`kpi-map.md`), the skills named per LOB (`lob-skills-seed.md`).
 3. **The Monday routine's prompt**: a copy of the template and the config, rendered on one day.
 
 The sources keep moving. A tab is renamed, a new period's folder appears, a plan gets a newer
@@ -50,25 +51,64 @@ and need no row here. The kinds:
 - `list`: a folder whose items the config should point at. A new item is reported.
 
 A source key ending in `.*` covers every key under it, except one that ends in `_archived`.
-`knowledge_check.py lint` (run by the repo's tests) fails when a pinned text is no longer in the
-file this table says names it, so the table cannot fall behind the files.
+
+**A text written `{{period.blocks.<name>}}` is read from the config.** The headings one period pins
+live there, so a new period changes them with no skill change. The config's value stands in for
+the text:
+
+- A value of `none` switches the text off. The period has no such block, and nothing is looked for.
+- A key the config does not hold, or holds as anything but filled text, is reported as to fix
+  (`CFG_PLACEHOLDER`). It is never skipped in silence.
+- A row whose texts all come from the config, and all come to nothing, plans no read.
+
+`knowledge_check.py lint` (run by the repo's tests) fails when a text typed in this table is no
+longer in the file the row says names it, or when a file the row lists does not name the config
+key the row reads. So the table cannot fall behind the files.
 
 <!-- anchors:start -->
 | Kind | Source key | Text | Named in |
 |---|---|---|---|
-| pin | `vms_v2` | `H2 2026 alignment` | `source-map.md` · `routine-prompt.tmpl` |
-| pin | `integrated_refresh` | `2026-07-28 Refresh (v2)` | `source-map.md` · `routine-prompt.tmpl` |
-| pin | `plan_docs.*` | `2026-08-06 Refresh` | `source-map.md` · `routine-prompt.tmpl` |
-| also | `plan_docs.*` | `2026-08-10 Addendum` | `source-map.md` |
+| pin | `vms_v2` | `{{period.blocks.vms_v2}}` | `source-map.md` · `routine-prompt.tmpl` |
+| pin | `integrated_refresh` | `{{period.blocks.integrated_refresh}}` | `source-map.md` · `routine-prompt.tmpl` |
+| pin | `plan_docs.*` | `{{period.blocks.plan_docs}}` | `source-map.md` · `routine-prompt.tmpl` |
+| also | `plan_docs.*` | `{{period.blocks.plan_docs_also}}` | `source-map.md` |
 | watch | `onboarding_master` | `常見過期路徑速查` | `source-map.md` |
 | watch | `knowledge_directory` | `誰說了算 SOR precedence` | `source-map.md` |
 | tab | `ledger` | `Weeks` · `Updates` · `Snapshot` · `Reports` · `Decisions` · `Proposals` | `source-map.md` · `routine-prompt.tmpl` |
-| tab | `okr_kpi_tracker` | `Initiatives Q3-Q4` | `source-map.md` |
-| tab | `ops_weekly` | `每週事項 2026` | `source-map.md` |
-| tab | `org_taxonomy` | `Org Taxonomy v2` | `source-map.md` |
 | list | `core_folder` | | `source-map.md` |
-| list | `h2_planning_folder` | | `source-map.md` |
+| list | `planning_folder` | | `source-map.md` |
 <!-- anchors:end -->
+
+## A source the period does not have
+
+A source whose `id` is the word `none`, and a `period.blocks` value of `none`, are switched off
+for the period. The check plans no read for them and reports nothing about them. Six sources
+cannot be switched off, because no brief can run without them: `main_tracker`, `ops_weekly`,
+`ledger`, `okr_kpi_tracker`, `finance_ledger` and `move_log`. `none` there is `CFG_PERIOD`, to fix.
+
+## No rule names a period
+
+The skill's rules must hold in any period. So `lint` also reads every `.md` and `.tmpl` file in the
+skill folder. Outside a marked period block, a file may not hold:
+
+- a half's or a quarter's name, as a word of its own or joined to its year: the year first or the
+  year last, two digits or four, with or without a fiscal- or calendar-year mark. That is how a
+  period's id is written. A cell address that looks like one is let be, and so is the name with two
+  bare digits after it, which reads as a cell. Capitals only;
+- a value of one period that `config.example.json` holds: any filled text under `period`, and the
+  four tab names that carry a period (`sources.main_tracker.tab`, `sources.ops_weekly.tab`,
+  `sources.org_taxonomy.tab`, `sources.okr_kpi_tracker.tabs.initiatives_stale_mirror`);
+- a tracker item number or a department number, beyond those `scripts/period_guard.json` counts
+  for that file, each count with its reason: an example of the format, a section number, a number
+  that only looks like one. The count is exact: one more fails, and so does one fewer.
+
+A period block opens with `<!-- period:start <id> -->` and closes with `<!-- period:end -->`, each
+mark alone on its line. Its `<id>` must be the example config's `period.id`. What sits inside is
+that period's notes: `source-map.md`, `kpi-map.md` and `lob-skills-seed.md` each keep some. A
+template holds no period block, because it is sent as it stands. The quoted trigger phrases in
+`SKILL.md`'s own description are a user's words and are let be; a quoted value of any other key in
+that opening block is the skill's text and is read. The scripts are not read here: their own tests
+hold them.
 
 ## What a report holds
 
@@ -78,7 +118,7 @@ Three lists, in this order:
   brief reads by name is missing, the routine runs an old prompt. These cannot be accepted.
 - **TO REVIEW**: something appeared or changed that the skill does not know yet. A new tab, a new
   item in a watched folder, a newer dated block, an end date that has passed. Either fix it or
-  accept it. Items that name a later year than the period the skill is set for come first.
+  accept it. Items that name a later year than the period the config is set for come first.
 - **NOT CHECKED**: a read failed or was not made. Unknown, not fine.
 
 The result is `unverified` when anything is not checked, else `drift` when anything is to fix or
@@ -89,7 +129,7 @@ circled number stays circled, so a name copied from the report into the config i
 next run finds. A tab's name is compared exactly, because a range read asks for the tab by that
 name. A name with a character that is easy to miss (a space at an end, two in a row, a full-width
 or zero-width space) is printed as the JSON string that spells it out, quotes included:
-`"H2\u3000items"`. Paste it into the config as it stands. A header is compared with its runs of
+`"Check\u3000log"`. Paste it into the config as it stands. A header is compared with its runs of
 spaces made one, and a status with the spaces at its ends dropped: that is how the brief reads
 them.
 
@@ -135,8 +175,9 @@ and the header list in `routine-prompt.tmpl` together, then re-render the routin
 ### `BLOCK_MISSING`
 
 To fix. A Doc has no heading with the pinned text, or a watched block is gone. Find what replaced
-it. Then change the name in the table above and in the files the row lists (a skill change), and
-re-render the routine.
+it. A pin the config names is changed there: set the `period.blocks` key the finding names to the
+new heading, or to `none` when the period has no such block, and re-render the routine. A text
+typed in the table above is changed in the table and in the files the row lists (a skill change).
 
 ### `STATUS_UNKNOWN`
 
@@ -158,26 +199,76 @@ it is off.
 
 ### `CFG_PLACEHOLDER`
 
-To fix. The config lacks a key the routine template uses, so the prompt cannot be rendered. Add
-the key (see `config.example.json`).
+To fix. The config lacks a key the skill reads. One finding for each key:
+
+- a key the routine template uses, so the prompt cannot be rendered;
+- a `period.blocks` key the table above reads, so that block is not checked;
+- a key `config.example.json` lists under `period` that the prompt does not use (`period.paused`,
+  `period.evidence`): only a local run reads it, so the render does not name it;
+- `sources.<key>.tab`, for a source the example names a tab for. The brief reads the tab's name
+  from that key, and the check reads a Doc's tabs only when a tab is named. A name held under the
+  older key `authoritative_tab` is asked to move.
+
+Add the key: `config.example.json` shows every key and its shape, and `config.README.md` says what
+each holds. A config written for an earlier version of the skill, with no `period` block, gets one
+finding for each key it lacks. A plan Doc entered without its `id` is named by its own key
+(`sources.plan_docs.<LOB key>.id`): the prompt prints every plan Doc's id, so one entry without it
+stops the render. An entry written as a bare id, or as the word `none`, is whole.
+
+### `CFG_PERIOD`
+
+To fix. The config's period is not sound, so the brief's clocks would be wrong. One finding for
+each fault, by its key:
+
+- `period.id` or `period.name` is blank, or still the example's placeholder.
+- `period.end`, or a quarter's `end`, is not a date written `YYYY-MM-DD`.
+- `period.quarters` does not hold exactly two quarters, or the two are out of order.
+- The second quarter does not end on the period's end date.
+- A quarter's `name` or `target_column` is blank, or still the example's placeholder.
+- One of the five free texts (`facts`, `guardrails`, `open_decisions`, `paused`, `evidence`) still
+  holds the example's placeholder.
+- A name, a date, a target column or a `period.blocks` heading has a space before or after it. The
+  brief uses it as written, so it would match nothing. The finding spells the value out; the check
+  itself goes on with the value meant, so this is the only finding the space raises.
+- A source no brief can run without is set to `none` (*A source the period does not have*).
+
+Correct it in the config (`config.README.md` → *Switching to a new period*) and re-render the
+routine. A key that is absent is `CFG_PLACEHOLDER`'s to report, not this finding's.
 
 ### `DATE_PASSED`
 
-To review. A `constraints.*_end` date has passed, and the brief still counts to it. Set the next
-period's date and re-render the routine, or accept it if the brief should keep the date for now.
+To review. `period.end` has passed, so every brief now says the period is over. Move the config to
+the next period (`config.README.md` → *Switching to a new period*) and re-render the routine, or
+accept it if the brief should keep reporting on this period for now.
 
 ### `DATE_NEAR`
 
-To review. A `constraints.*_end` date is within `knowledge_check.warn_days` (45 by default). The
-tab, the blocks and the dates the skill pins belong to the period that ends then. For a half's end
-(`h1_end`, `h2_end`), so does any line `source-map.md` keeps for that half alone (today, the two H2
-product lines under *Paused or harvest-only in H2*), and the fix names them. Plan the switch.
-Accepting it quiets it until the next mark (30, 14, then 7 days before the date).
+To review. `period.end` is within `knowledge_check.warn_days` (45 by default). The tabs, the
+blocks and the dates the config names belong to the period that ends then, and so do the period
+notes in the skill. Plan the switch: `config.README.md` → *Switching to a new period* lists every
+key to revisit, in order. Accepting it quiets it until the next mark (30, 14, then 7 days before
+the date).
+
+A quarter's end is never a finding. When the first quarter ends, the brief counts to the second
+one by itself.
+
+### `MAP_PERIOD`
+
+To review. A notes file in the skill holds a block stamped for another period than the config's
+`period.id`. One finding for each such file: `source-map.md`, `kpi-map.md`, `lob-skills-seed.md`.
+The brief does not use those notes. The check does not compare them row by row either, because
+tracker item numbers are reused between periods: no `KPI_UNMAPPED` or `KPI_GONE` is reported
+while `kpi-map.md` is another period's, and no `SEED_SKILL_GONE` while `lob-skills-seed.md` is.
+Rebuild the file's block for the new period once that period's files exist (a skill change). Until
+then the brief runs from the config and asks owners for what the notes would have told it.
+Accepting it quiets it until the notes or the config's period change.
 
 ### `BLOCK_NEWER`
 
 To review. A Doc has a dated heading newer than the block the brief reads. If the new block
-replaces the old one, pin it instead. If both stand, add it to the table as `also`, or accept it.
+replaces the old one, pin it instead: set the `period.blocks` key the finding names to its heading
+and re-render the routine. If both stand, accept it. For the plan Docs, a later block that stands
+beside the pinned one can be named in `period.blocks.plan_docs_also`, and is then never reported.
 
 ### `BLOCK_CHANGED`
 
@@ -206,10 +297,25 @@ it, add it to the config under a role key. If not, accept it.
 To review. The KPI Dashboard has a row that `kpi-map.md` does not. Add the row with its class and
 where its Actual comes from (a skill change), or accept it.
 
+Rows are matched by tracker number. A row with no tracker number is matched by its whole metric:
+its letters and digits, with case, width and punctuation set aside. So two metrics that share a
+first word are two rows. A row whose Metric cell a merge left blank still counts when its
+`Tracker #` is filled.
+
+The map writes a metric with no tracker number by its name alone. On the sheet the owner may write
+a unit, a basis or a floor in brackets after the name, and change it at any time; such a note can
+hold a figure the skill must not print. So a dashboard row whose metric is a mapped metric's whole
+name and then bracketed notes alone is that mapped row, when it is the only unmatched row written
+so and no other mapped name claims it. A row that goes on in plain words, after the name or after
+a note (`Runway months of payroll cover`, `Revenue (recurring) growth rate`), is another metric:
+it is reported, and so is the mapped row it may have replaced. When two rows are written so after
+one mapped name, or two mapped names fit one
+row, nothing is paired: each is reported, and the map's names are made more exact.
+
 ### `KPI_GONE`
 
 To review. `kpi-map.md` maps a row the KPI Dashboard no longer has. Remove it from the map, or
-accept it if the dashboard is the one that is behind.
+accept it if the dashboard is the one that is behind. Rows are matched as under `KPI_UNMAPPED`.
 
 ### `SEED_SKILL_GONE`
 
@@ -219,9 +325,10 @@ retired, correct the row. If the word is not a skill name, accept it.
 ### `CFG_KEY_UNKNOWN`
 
 To review. The config has a key the example config does not, so no part of the skill reads it.
-Remove it if it is left over from an earlier version, or accept it if it is kept on purpose. A key
-that starts with `$` or `_` is a note, and a `plan_docs` key that ends in `_archived` is a kept
-pointer. Neither is reported.
+Remove it if it is left over from an earlier version, or accept it if it is kept on purpose. Three
+kinds of key are never reported: a note (it starts with `$` or `_`), a kept pointer (it ends in
+`_archived`), and any key under `sources.plan_docs`, which is an open set because each period
+brings its own LOBs.
 
 ## The log row, and the Monday brief
 

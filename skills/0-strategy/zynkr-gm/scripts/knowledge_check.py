@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """knowledge_check.py — zynkr-gm `learn`: does the skill's knowledge still match the live sources?
 
-The skill's knowledge sits in three places: the private config (ids, tabs, dates), the reference
-files (the blocks and tabs they pin) and the cloud routine's rendered prompt. This script compares
+The skill's knowledge sits in three places: the private config (ids, tabs, and the period: its dates
+and the headings it pins), the reference files (the tabs they name and the notes they keep for one
+period) and the cloud routine's rendered prompt. This script compares
 them with what the sources say today and reports the differences. It fixes nothing (SKB-153).
 
 The work is split in two. A Claude session is the hands: it makes the read calls `plan` lists,
@@ -19,7 +20,8 @@ Sub-commands
   report   print the latest run's report
   row      print `<week>|<range>`: where one week's row sits in the Check log (default: last week)
   accept   record findings as expected (the owner, in an interactive session; never in a run)
-  lint     repo-side: the pinned-block table, the example config, the catalogue (CI runs it)
+  lint     repo-side: the pinned-block table, the example config, the catalogue, and no rule that
+           names a period (CI runs it)
 
 Exit codes: compare 0 clean · 1 drift · 3 something could not be checked (always 0 with --session);
 receipt 0 ok · 1 not ok; lint 0 · 1; due 0 (2 when it cannot answer); plan 0 · 2.
@@ -72,10 +74,10 @@ MIME_KIND = {"application/vnd.google-apps.document": "doc",
 CODES = {
     "SRC_UNREADABLE": "fix", "SRC_TRASHED": "fix", "SRC_TYPE": "fix", "TAB_MISSING": "fix",
     "HEADER_CHANGED": "fix", "BLOCK_MISSING": "fix", "STATUS_UNKNOWN": "fix", "ROUTINE_PROMPT": "fix",
-    "ROUTINE_OFF": "fix", "CFG_PLACEHOLDER": "fix",
-    "DATE_PASSED": "review", "DATE_NEAR": "review", "BLOCK_NEWER": "review", "BLOCK_CHANGED": "review",
-    "SRC_TITLE": "review", "TAB_NEW": "review", "FOLDER_NEW": "review", "KPI_UNMAPPED": "review",
-    "KPI_GONE": "review", "SEED_SKILL_GONE": "review", "CFG_KEY_UNKNOWN": "review",
+    "ROUTINE_OFF": "fix", "CFG_PLACEHOLDER": "fix", "CFG_PERIOD": "fix",
+    "DATE_PASSED": "review", "DATE_NEAR": "review", "MAP_PERIOD": "review", "BLOCK_NEWER": "review",
+    "BLOCK_CHANGED": "review", "SRC_TITLE": "review", "TAB_NEW": "review", "FOLDER_NEW": "review",
+    "KPI_UNMAPPED": "review", "KPI_GONE": "review", "SEED_SKILL_GONE": "review", "CFG_KEY_UNKNOWN": "review",
 }
 CONFIG_FILE = "~/.config/zynkr/gm.json"
 
@@ -114,6 +116,21 @@ def is_placeholder(s):
 def note_key(k):
     """A key that holds a note for the reader, not a value the skill reads."""
     return k.startswith(("$", "_"))
+
+
+NONE = "none"
+# The sources no brief can run without: the word `none` is refused for them (CFG_PERIOD).
+REQUIRED_SOURCES = ("main_tracker", "ops_weekly", "ledger", "okr_kpi_tracker", "finance_ledger", "move_log")
+
+
+def is_none(v):
+    """The word the config uses for a source or a block the period does not have (SKB-173)."""
+    return isinstance(v, str) and v.strip().casefold() == NONE
+
+
+def unset(v):
+    """True for a value that is there and says nothing: not text, blank, or the example's placeholder."""
+    return not isinstance(v, str) or not v.strip() or is_placeholder(v.strip())
 
 
 def clean(s):
@@ -243,20 +260,31 @@ def due_answer(config, state_dir, at=None, force=False):
 
 
 # ── what the config points at ───────────────────────────────────────────────
-def walk_sources(config):
-    """Every Drive source the config names: {key, id, kind, title, tabs{label: name}, raw}."""
+def walk_sources(config, off=None):
+    """Every Drive source the config names: {key, id, kind, title, tabs{label: name}, raw}.
+    A source whose id is the word `none` is switched off for the period (SKB-173): it is left out,
+    so nothing is planned or judged for it, and its key is added to `off` when a list is given."""
     out = []
+
+    def switched_off(key):
+        if off is not None:
+            off.append(key)
 
     def visit(key, val, parent_kind):
         if note_key(key.split(".")[-1]):
             return
         if isinstance(val, str):
-            if parent_kind:                 # a bare id under a container, e.g. plan_docs
+            if parent_kind and is_none(val):
+                switched_off(key)
+            elif parent_kind:               # a bare id under a container, e.g. plan_docs
                 out.append({"key": key, "id": val, "kind": parent_kind, "title": None, "tabs": {}, "raw": {}})
             return
         if not isinstance(val, dict):
             return
         if isinstance(val.get("id"), str):
+            if is_none(val["id"]):
+                switched_off(key)
+                return
             kind = val.get("type") or parent_kind or ("folder" if key.endswith("_folder") else None)
             tabs = {}
             for k in ("tab", "authoritative_tab"):
@@ -313,6 +341,50 @@ def anchors_for(anchors, key, kinds):
 
 def texts_of(anchors, key, kinds):
     return [t for a in anchors_for(anchors, key, kinds) for t in a["texts"]]
+
+
+CFG_REF = re.compile(r"\{\{\s*([A-Za-z0-9_.]+)\s*\}\}")
+
+
+def resolve_anchors(anchors, config):
+    """The table with every `{{config.key}}` text replaced by the config's own value (SKB-173): the
+    headings one period pins live in the config, under `period.blocks`, and not in the skill.
+    Returns (rows, unresolved keys).
+
+    A value of `none` switches that text off. A key the config does not hold, or holds as anything but
+    filled text, is unresolved: its text is left out and the key is returned, for the judge to report.
+    A space before or after a heading is dropped here, so the Doc is judged against the heading meant;
+    CFG_PERIOD reports the space itself.
+    A row whose texts all came from the config and came to nothing is left out whole, so no read is
+    planned for it. Each row keeps `from`: {text: the config key it came from}."""
+    out, unresolved = [], []
+    for a in anchors:
+        texts, origin, asked = [], {}, 0
+        for t in a["texts"]:
+            m = CFG_REF.fullmatch(t)
+            if not m:
+                texts.append(t)
+                continue
+            asked += 1
+            v = rrp.lookup(config, m.group(1))
+            if is_none(v):
+                continue
+            if unset(v):
+                unresolved.append(m.group(1))
+                continue
+            texts.append(v.strip())
+            origin[v.strip()] = m.group(1)
+        if asked and not texts:
+            continue
+        row = dict(a, texts=texts)
+        row["from"] = origin
+        out.append(row)
+    return out, sorted(set(unresolved))
+
+
+def anchors_of(skill_dir, config):
+    """The pinned-block table of a skill folder, read for one config."""
+    return resolve_anchors(parse_anchors(read(os.path.join(skill_dir, "references", "knowledge-check.md"))), config)[0]
 
 
 # ── the plan ────────────────────────────────────────────────────────────────
@@ -412,10 +484,10 @@ def log_row_number(config, week):
 def make_plan(config_path, state_dir, run_dir, week, deliver, attempt=1, at=None, accepted=None, skill_dir=None, rehearse=False):
     config = load_json(config_path)
     skill_dir = skill_dir or os.path.dirname(HERE)
-    anchors = parse_anchors(read(os.path.join(skill_dir, "references", "knowledge-check.md")))
-    calls = build_calls(config, anchors)
+    calls = build_calls(config, anchors_of(skill_dir, config))
     if deliver:
-        if is_placeholder(((config.get("sources") or {}).get("move_log") or {}).get("id")):
+        log_id = ((config.get("sources") or {}).get("move_log") or {}).get("id")
+        if is_placeholder(log_id) or is_none(log_id):
             raise ValueError("sources.move_log.id is not set in the config: the check logs its row there")
         log_row_number(config, week)
     py = 'python3 "%s"' % os.path.join(HERE, "knowledge_check.py")
@@ -659,22 +731,74 @@ def md_table(md, first_header):
 KPI_RANGE_MAX = 20   # a wider range in one `Tracker #` cell is a slip, not a plan
 
 
-def kpi_keys(pairs):
-    """The tracker numbers a `Tracker #` cell covers, read exactly as the brief's kpi_locate reads it (every
-    number written in the cell, a range such as 2.01–2.03 within one major, full-width forms as ASCII), with
-    one difference: a range wider than KPI_RANGE_MAX, or whose ends differ in width, gives its two ends only.
-    A slip such as 2.01–2.30 then shows as one new number instead of inventing the ones between and hiding a
-    row that went. A row with no number is keyed by the first word of its metric."""
-    keys = set()
+def metric_key(metric):
+    """The key of a KPI row that has no tracker number: its whole metric, with case, width and
+    punctuation folded, in any script (SKB-153.14). The first Latin word alone gave a Chinese-only
+    metric no key, and two metrics that shared a first word the same one."""
+    words = re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", str(metric or "")).casefold())
+    return "metric:" + " ".join(words) if words else None
+
+
+def kpi_rows(pairs):
+    """{key: the name the report prints} for (`Tracker #` cell, Metric cell) pairs.
+
+    A cell's tracker numbers are read exactly as the brief's kpi_locate reads them (every number
+    written in the cell, a range such as 2.01–2.03 within one major, full-width forms as ASCII), with
+    one difference: a range wider than KPI_RANGE_MAX, or whose ends differ in width, gives its two ends
+    only. A slip such as 2.01–2.30 then shows as one new number instead of inventing the ones between
+    and hiding a row that went. A row with no number is keyed by its whole metric."""
+    out = {}
     for tracker, metric in pairs:
         nums = kl.expand_ids(tracker or "", max_span=KPI_RANGE_MAX)
         if nums:
-            keys.update(nums)
+            for n in nums:
+                out.setdefault(n, n)
             continue
-        m = re.search(r"[A-Za-z]{3,}", metric or "")
-        if m:
-            keys.add("word:" + m.group(0).lower())
-    return keys
+        key = metric_key(metric)
+        if key:
+            out.setdefault(key, "%s (a row with no tracker number)" % clean(metric))
+    return out
+
+
+def kpi_keys(pairs):
+    """The keys alone: see kpi_rows."""
+    return set(kpi_rows(pairs))
+
+
+# One or more notes in brackets, and nothing else: `(floor 9)`, `[basis 2] (monthly)`. A bracket inside its own kind is no note.
+NOTES_ONLY = re.compile(r"(?:\s*(?:\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}|【[^【】]*】|〔[^〔〕]*〕))+\s*")
+
+
+def note_follows(metric, n):
+    """True when all that follows a metric's first n words is one or more notes in brackets: the way a
+    unit, a basis or a floor is written after a name. Full-width brackets count, and a closing bracket
+    of the name itself (`Runway (months) (floor 6)`) is stepped over. A cell that goes on in words after
+    its note (`Revenue (recurring) growth rate`) names another metric."""
+    text = unicodedata.normalize("NFKC", str(metric or ""))
+    ends = [m.end() for m in re.finditer(r"[^\W_]+", text)]
+    return len(ends) > n > 0 and bool(NOTES_ONLY.fullmatch(text[ends[n - 1]:].lstrip(" \t)]}】〕")))
+
+
+def pair_metrics(mapped, live, written):
+    """{dashboard key: the map's key} for rows with no tracker number that the two name differently.
+    `written` is {dashboard key: its Metric cell as the sheet writes it}.
+
+    The map names such a metric by its name. On the sheet the owner writes a unit, a basis or a floor
+    in brackets after the name and edits that note freely, and the note may hold a figure the skill must
+    not print. So a dashboard row whose metric is a mapped metric's whole name and then bracketed notes
+    alone is that mapped row, when it is the only unmatched row written so and no other mapped name
+    claims it. A row that goes on in plain words, after the name or after a note (`Runway months of
+    payroll cover`, `Revenue (recurring) growth rate`), is another metric, and anything less certain
+    stays two findings. Two metrics that share a first word stay apart."""
+    words = lambda k: k[len("metric:"):].split()  # noqa: E731
+    free = [k for k in live if k.startswith("metric:") and k not in mapped]
+    claims = {}
+    for m in (k for k in mapped if k.startswith("metric:") and k not in live):
+        size = len(words(m))
+        hits = [k for k in free if words(k)[:size] == words(m) and note_follows(written.get(k), size)]
+        if len(hits) == 1:
+            claims.setdefault(hits[0], []).append(m)
+    return {k: ms[0] for k, ms in claims.items() if len(ms) == 1}
 
 
 SLUG = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+"
@@ -730,7 +854,7 @@ def past_the_grid(err):
 def year_hint(name, horizon):
     years = sorted({int(y) for y in re.findall(r"(?<!\d)(20\d\d)(?!\d)", name or "")})
     late = [y for y in years if y > horizon]
-    return " It names %s, later than the period the skill is set for." % late[-1] if late else ""
+    return " It names %s, later than the period the config is set for." % late[-1] if late else ""
 
 
 # ── the routine prompt against a fresh render ───────────────────────────────
@@ -770,8 +894,11 @@ class Run:
         self.plan = load_json(os.path.join(run_dir, "plan.json"))
         self.config = load_json(self.plan["config_path"])
         self.skill = self.plan["skill_dir"]
-        self.anchors = parse_anchors(self.ref("knowledge-check.md"))
-        self.sources = walk_sources(self.config)
+        self.anchors, self.unresolved = resolve_anchors(parse_anchors(self.ref("knowledge-check.md")), self.config)
+        self.off = []                         # sources the config switches off with the word `none`
+        self.sources = walk_sources(self.config, self.off)
+        self.period = self.config.get("period") if isinstance(self.config.get("period"), dict) else {}
+        self.stale_notes = set()              # notes files written for another period (check_notes)
         self.findings, self.unverified, self.bad_sources = [], [], set()
         self.now = now_in(self.config, self.plan.get("at"))
         self.noted = {}
@@ -916,11 +1043,18 @@ def check_blocks(r):
         heads = headings(md)
         pins = texts_of(r.anchors, s["key"], ("pin",))
         known = [t.casefold() for t in pins + texts_of(r.anchors, s["key"], ("also",))]
+        # A pin the config names (`period.blocks.…`) is changed there; one typed in the table is a skill change.
+        origin = {t: k for a in anchors_for(r.anchors, s["key"], ("pin",)) for t, k in (a.get("from") or {}).items()}
         for pin in pins:
+            key = origin.get(pin)
             hit = next((h for h in heads if pin.casefold() in h[1].casefold()), None)
-            if not hit:
+            if not hit and key:
+                r.add("BLOCK_MISSING", s["key"], pin, "`sources.%s` has no heading `%s`, the block the brief reads. The config names it in `%s`." % (s["key"], pin, key),
+                      "Find what replaced it in the Doc, set `%s` in %s to the new heading (or to `none` when the period has no such block), and re-render the routine." % (key, CONFIG_FILE))
+            elif not hit:
                 r.add("BLOCK_MISSING", s["key"], pin, "`sources.%s` has no heading `%s`, the block the brief reads." % (s["key"], pin),
                       "Find what replaced it in the Doc, then change the block's name in the pinned-block table, `source-map.md` and `routine-prompt.tmpl` (a skill change), and re-render the routine.")
+            if not hit:
                 continue
             d0, p0 = date_in(hit[1]), period_in(hit[1])
             for lvl, text in heads:
@@ -929,6 +1063,7 @@ def check_blocks(r):
                 d1, p1 = date_in(text), period_in(text)
                 if (d0 and d1 and d1 > d0) or (p0 and p1 and p1 > p0):
                     r.add("BLOCK_NEWER", s["key"], text[:90], "`sources.%s` has a dated block newer than the one the brief reads (`%s`): `%s`." % (s["key"], pin, text[:90]),
+                          ("If the new block replaces the old one, set `%s` in %s to its heading, then re-render the routine. If both stand, accept it." % (key, CONFIG_FILE)) if key else
                           "If the new block replaces the old one, pin it instead (the pinned-block table, `source-map.md`, `routine-prompt.tmpl`), then re-render the routine. If both stand, add it to the table as `also`, or accept it.",
                           group="Dated blocks in `sources.%s` newer than the pinned `%s`" % (s["key"], pin), short=text[:90])
         for marker in texts_of(r.anchors, s["key"], ("watch",)):
@@ -955,7 +1090,7 @@ def check_folders(r):
             if it["id"] in ids or fold(it["name"]) in names:
                 continue
             kind, hint = MIME_KIND.get(it["mime"], "file"), year_hint(it["name"], r.horizon)
-            group = "Items in `sources.%s` that name a later period than the skill is set for" if hint else "Items in `sources.%s` the config does not point at"
+            group = "Items in `sources.%s` that name a later period than the config is set for" if hint else "Items in `sources.%s` the config does not point at"
             r.add("FOLDER_NEW", s["key"], it["id"], "`sources.%s` holds a %s the config does not point at: `%s`.%s" % (s["key"], kind, it["name"], hint),
                   "If the brief should read it, add it to the config under a role key. If not, accept it.",
                   live=it["name"], group=group % s["key"], short=it["name"])
@@ -1020,10 +1155,37 @@ def check_tracker(r):
               "If it is a typing slip, ask the row's owner to correct the cell. If it is a new status, add it to `status_vocab`, to `KNOWN_STATUSES` in `derive_state.py` and to the routine prompt together.")
 
 
+NOTES_FILES = ("source-map.md", "kpi-map.md", "lob-skills-seed.md")
+# A period block's two marks, each alone on its line. A mark quoted inside a sentence is prose.
+PERIOD_START = re.compile(r"^[ \t]*<!--\s*period:start\s+(\S+?)\s*-->[ \t]*$", re.M)
+PERIOD_END = re.compile(r"^[ \t]*<!--\s*period:end\s*-->[ \t]*$", re.M)
+
+
+def check_notes(r):
+    """Period notes written for another period than the config's (SKB-173). One finding a file, and the
+    checks that read those notes row by row stand down: item numbers are reused between periods, so a
+    row-by-row comparison would match one period's numbers to another's rows."""
+    pid = r.period.get("id")
+    if unset(pid) or is_none(pid):
+        return                               # no period named: CFG_PLACEHOLDER or CFG_PERIOD says so
+    pid = pid.strip()                        # a space at an end is CFG_PERIOD's to report, once
+    for name in NOTES_FILES:
+        try:
+            stamps = sorted({x for x in PERIOD_START.findall(r.ref(name)) if x != pid})
+        except OSError:
+            continue
+        if not stamps:
+            continue
+        r.stale_notes.add(name)
+        r.add("MAP_PERIOD", "notes", name, "`%s` holds notes for %s, and the config's period is `%s`. The brief does not use them." % (name, " and ".join("`%s`" % x for x in stamps), pid),
+              "Rebuild the file's period block for `%s` once that period's files exist (a skill change). Until then the brief runs from the config and asks owners for what the notes would have told it. Accept this to hear of it again only when the notes or the config's period change." % pid,
+              live="%s>%s" % (",".join(stamps), pid))
+
+
 def check_kpi(r):
     s = r.src("okr_kpi_tracker")
-    if not s or not r.calls("kpi"):
-        return
+    if not s or not r.calls("kpi") or "kpi-map.md" in r.stale_notes:
+        return                               # a map of another period is not compared row by row: MAP_PERIOD says so
     rows = read_tab(r, "kpi", "okr_kpi_tracker")
     if rows is None:
         return
@@ -1032,23 +1194,32 @@ def check_kpi(r):
         r.skip(r.calls("kpi")[0], "no header row with `Metric` and `Tracker #` on the KPI tab")
         return
     ti, mi = rows[head].index("Tracker #"), rows[head].index("Metric")
-    live = kpi_keys((row[ti] if len(row) > ti else "", row[mi]) for row in rows[head + 1:] if len(row) > mi and row[mi].strip())
-    mapped = kpi_keys((c[0], c[1]) for c in md_table(r.ref("kpi-map.md"), "Tracker #") if len(c) > 1)
-    show = lambda k: k[5:] + " (a row with no tracker number)" if k.startswith("word:") else k  # noqa: E731
-    for k in sorted(live - mapped):
-        r.add("KPI_UNMAPPED", s["key"], k, "The KPI Dashboard has a row for %s that `kpi-map.md` does not." % show(k),
+
+    def pairs():
+        """A row counts when it has a metric, or a tracker number under a metric cell a merge left blank."""
+        for row in rows[head + 1:]:
+            tracker, metric = (row[ti] if len(row) > ti else ""), (row[mi] if len(row) > mi else "")
+            if metric.strip() or kl.expand_ids(tracker, max_span=KPI_RANGE_MAX):
+                yield tracker, metric
+
+    live = kpi_rows(pairs())
+    mapped = kpi_rows((c[0], c[1]) for c in md_table(r.ref("kpi-map.md"), "Tracker #") if len(c) > 1)
+    written = {metric_key(m): m for t, m in pairs() if not kl.expand_ids(t or "", max_span=KPI_RANGE_MAX)}
+    same = pair_metrics(mapped, live, written)   # a row the sheet names with a bracketed note after the map's name
+    for k in sorted(set(live) - set(mapped) - set(same)):
+        r.add("KPI_UNMAPPED", s["key"], k, "The KPI Dashboard has a row for %s that `kpi-map.md` does not." % live[k],
               "Add the row to `kpi-map.md` with its class and where its Actual comes from (a skill change), or accept it.",
-              group="KPI Dashboard rows `kpi-map.md` lacks", short=show(k))
-    for k in sorted(mapped - live):
-        r.add("KPI_GONE", s["key"], k, "`kpi-map.md` maps %s, and the KPI Dashboard no longer has that row." % show(k),
+              group="KPI Dashboard rows `kpi-map.md` lacks", short=live[k])
+    for k in sorted(set(mapped) - set(live) - set(same.values())):
+        r.add("KPI_GONE", s["key"], k, "`kpi-map.md` maps %s, and the KPI Dashboard no longer has that row." % mapped[k],
               "Remove the row from `kpi-map.md` (a skill change), or accept it if the dashboard is the one that is behind.",
-              group="`kpi-map.md` rows the KPI Dashboard lacks", short=show(k))
+              group="`kpi-map.md` rows the KPI Dashboard lacks", short=mapped[k])
 
 
 def check_seed(r):
     call = next(iter(r.calls("atlas")), None)
-    if not call:
-        return
+    if not call or "lob-skills-seed.md" in r.stale_notes:
+        return                               # a seed table of another period is not read row by row: MAP_PERIOD says so
     obj = r.parsed(call, json_obj, text=False)
     if obj is None:
         return
@@ -1072,7 +1243,23 @@ def check_routine(r):
     _, _, missing = compare_prompt(template, r.config, "")
     for k in missing:
         r.add("CFG_PLACEHOLDER", "config", k, "The config has no `%s`, which the routine prompt needs. It cannot be rendered." % k,
-              "Add `%s` to %s (see `config.example.json`)." % (k, CONFIG_FILE))
+              "Add `%s` to %s (`references/config.example.json` shows every key and its shape, and `config.README.md` says what each holds)." % (k, CONFIG_FILE))
+    for k in r.unresolved:
+        if k not in missing:
+            r.add("CFG_PLACEHOLDER", "config", k, "The config does not set `%s`, which the pinned-block table reads. The block it would name is not checked." % k,
+                  "Set `%s` in %s to the heading the Doc carries for this period, or to `none` when the period has no such block." % (k, CONFIG_FILE))
+    # The example's `period` is the list of keys a period has. One the prompt does not use (the brief
+    # reads it on a local run only) is named here, or a config without it would pass in silence.
+    said = set(missing) | set(r.unresolved)
+    quarters = r.period.get("quarters")
+    miscounted = isinstance(quarters, list) and len(quarters) != 2     # CFG_PERIOD says so, once
+    for k in leaf_paths(json.loads(r.ref("config.example.json")).get("period"), ["period"]):
+        v = rrp.lookup(r.config, k)
+        if miscounted and k.startswith("period.quarters."):
+            continue
+        if k not in said and (v is rrp._MISSING or v is None):
+            r.add("CFG_PLACEHOLDER", "config", k, "The config has no `%s`, which a local run of the brief reads. The routine prompt does not use it, so the render does not name it." % k,
+                  "Add `%s` to %s (`references/config.example.json` shows every key and its shape, and `config.README.md` says what each holds)." % (k, CONFIG_FILE))
     call = next(iter(r.calls("routine")), None)
     if not call:
         return
@@ -1100,6 +1287,15 @@ def check_routine(r):
               "Re-render it and update the routine with the result: `python3 scripts/render_routine_prompt.py --config %s --template references/routine-prompt.tmpl --out <file>` (SKILL.md → Unattended)." % CONFIG_FILE)
 
 
+def leaf_paths(v, path):
+    """Every value under a config block as a dotted path: notes left out, list items by their index."""
+    if isinstance(v, dict):
+        return [p for k, x in v.items() if not note_key(k) for p in leaf_paths(x, path + [k])]
+    if isinstance(v, list):
+        return [p for i, x in enumerate(v) for p in leaf_paths(x, path + [str(i)])]
+    return [".".join(path)]
+
+
 def check_config(r):
     example = json.loads(r.ref("config.example.json"))
     ex_src, src = example.get("sources") or {}, r.config.get("sources") or {}
@@ -1110,37 +1306,117 @@ def check_config(r):
         if k not in ex_src:
             unknown.append("sources." + k)
         elif isinstance(v, dict) and "id" not in v and isinstance(ex_src[k], dict) and "id" not in ex_src[k]:
-            # a container, such as plan_docs: its children are the keys. An `_archived` child is a kept pointer.
+            if ex_src[k].get("$children") == "any":
+                continue                     # an open set, such as plan_docs: each period brings its own keys
+            # a closed container: its children are the keys. An `_archived` child is a kept pointer.
             unknown += ["sources.%s.%s" % (k, c) for c in v if not note_key(c) and not c.endswith("_archived") and c not in ex_src[k]]
     for k in sorted(unknown):
         r.add("CFG_KEY_UNKNOWN", "config", k, "The config has `%s`, which the skill does not read." % k,
               "Remove it from %s if it is left over from an earlier version. If you keep it on purpose, accept it." % CONFIG_FILE,
               group="Config keys the skill does not read", short=k)
+    # A source the example names a tab for must name it under the same key, `tab`: the brief reads the
+    # name from there, and a Doc's tab list is read only when the config names a tab, so without one a
+    # renamed tab would go unseen. A tab the prompt prints is check_routine's to report.
+    printed = set(rrp.PLACEHOLDER.findall(r.ref("routine-prompt.tmpl")))
+    for k, ex in sorted(ex_src.items()):
+        mine = src.get(k)
+        if note_key(k) or not isinstance(ex, dict) or not isinstance(ex.get("tab"), str) or not isinstance(mine, dict):
+            continue
+        if is_none(mine.get("id")) or "sources.%s.tab" % k in printed:
+            continue
+        if not unset(mine.get("tab")):
+            continue
+        if not unset(mine.get("authoritative_tab")):       # the key an earlier version of the skill used
+            r.add("CFG_PLACEHOLDER", "config", "sources.%s.tab" % k,
+                  "The config does not set `sources.%s.tab`, the key the brief reads that tab's name from. It holds a name under the older key `authoritative_tab`." % k,
+                  "Rename `authoritative_tab` to `tab` under `sources.%s` in %s." % (k, CONFIG_FILE))
+        else:
+            r.add("CFG_PLACEHOLDER", "config", "sources.%s.tab" % k,
+                  "The config does not set `sources.%s.tab`, the key the brief reads that tab's name from. Without it the check cannot tell whether the tab is still there." % k,
+                  "Add `sources.%s.tab` to %s: the name of the tab the brief reads (`references/config.example.json` shows the key)." % (k, CONFIG_FILE))
+    for subject, text in period_problems(r.config, r.off):
+        r.add("CFG_PERIOD", "config", subject, text,
+              "Correct it in %s (`references/config.README.md` → Switching to a new period), then re-render the routine." % CONFIG_FILE)
+
+
+FREE_TEXT = ("facts", "guardrails", "open_decisions", "paused", "evidence")
+
+
+def exact_date(v):
+    """A date written YYYY-MM-DD and nothing else, or None."""
+    return date_in(v) if isinstance(v, str) and DATE.fullmatch(v.strip()) else None
+
+
+def period_problems(config, off=()):
+    """What is unsound in the config's period, as [(subject, sentence)] (SKB-173). A key that is absent
+    or null is not listed: check_routine reports it by name."""
+    out = [("sources." + k, "`sources.%s.id` is `none`, and no brief can run without that source." % k) for k in off if k in REQUIRED_SOURCES]
+    p = config.get("period")
+    if p is None:
+        return out
+    if not isinstance(p, dict):
+        return out + [("period", "`period` is not a block of keys.")]
+    for k in ("id", "name"):
+        if p.get(k) is not None and (unset(p[k]) or is_none(p[k])):
+            out.append(("period." + k, "`period.%s` is not set." % k))
+    end = exact_date(p.get("end"))
+    if p.get("end") is not None and not end:
+        out.append(("period.end", "`period.end` (%s) is not a date written YYYY-MM-DD." % show(p["end"])))
+    qs = p.get("quarters")
+    if qs is not None and (not isinstance(qs, list) or len(qs) != 2 or not all(isinstance(q, dict) for q in qs)):
+        out.append(("period.quarters", "`period.quarters` must hold exactly two quarters, in order. It holds %s." % ("%d" % len(qs) if isinstance(qs, list) else "something else")))
+    elif qs is not None:
+        ends = []
+        for i, q in enumerate(qs):
+            for k in ("name", "target_column"):
+                if q.get(k) is not None and unset(q[k]):
+                    out.append(("period.quarters.%d.%s" % (i, k), "`period.quarters.%d.%s` is not set." % (i, k)))
+            ends.append(exact_date(q.get("end")))
+            if q.get("end") is not None and not ends[i]:
+                out.append(("period.quarters.%d.end" % i, "`period.quarters.%d.end` (%s) is not a date written YYYY-MM-DD." % (i, show(q["end"]))))
+        if ends[0] and ends[1] and not ends[0] < ends[1]:
+            out.append(("period.quarters", "`period.quarters` is out of order: the first quarter ends %s and the second %s." % (ends[0], ends[1])))
+        elif ends[1] and end and ends[1] != end:
+            out.append(("period.quarters.1.end", "The second quarter ends %s and the period ends %s. They must be the same date." % (ends[1], end)))
+    for k in FREE_TEXT:
+        if isinstance(p.get(k), str) and p[k].strip() and is_placeholder(p[k].strip()):
+            out.append(("period." + k, "`period.%s` still holds the example's placeholder text." % k))
+    # A name, a date or a heading is printed and compared as written, so a space at either end matches nothing.
+    short = [(k, p.get(k)) for k in ("id", "name", "end")]
+    if isinstance(qs, list):
+        short += [("quarters.%d.%s" % (i, k), q.get(k)) for i, q in enumerate(qs) if isinstance(q, dict) for k in ("name", "end", "target_column")]
+    if isinstance(p.get("blocks"), dict):
+        short += [("blocks." + k, v) for k, v in sorted(p["blocks"].items()) if not note_key(k)]
+    for path, v in short:
+        if isinstance(v, str) and v.strip() and v != v.strip():
+            out.append(("period." + path, "`period.%s` (%s) has a space before or after it. The brief and the check use it as written, so it matches nothing." % (path, show(v))))
+    return out
 
 
 def check_dates(r):
-    today = r.now.date()
+    """The period's end (SKB-173). A quarter's end is not a finding: the brief moves to the next quarter
+    by itself. A date that is absent or does not parse is CFG_PLACEHOLDER's or CFG_PERIOD's to report."""
+    end, today = exact_date(r.period.get("end")), r.now.date()
+    if not end:
+        return
+    raw = r.period["end"].strip()
     warn = int((r.config.get("knowledge_check") or {}).get("warn_days", 45))
-    for k, v in sorted((r.config.get("constraints") or {}).items()):
-        d = date_in(v) if k.endswith("_end") and isinstance(v, str) else None
-        if not d:
-            continue
-        days = (d - today).days
-        if days < 0:
-            r.add("DATE_PASSED", "constraints", k, "`constraints.%s` (%s) passed %d days ago. The brief still counts to it." % (k, v, -days),
-                  "Set the next period's end date in %s and re-render the routine. If the brief should keep this date, accept it." % CONFIG_FILE, live=v)
-        elif days <= warn:
-            bucket = min(b for b in (7, 14, 30, warn) if days <= b)
-            half = (", and any line `source-map.md` keeps for this half alone (today, the two H2 product lines)"
-                    if re.fullmatch(r"h[12]_end", k) else "")
-            r.add("DATE_NEAR", "constraints", k, "`constraints.%s` (%s) is %d days away. The blocks, tabs and dates the skill pins belong to the period that ends then." % (k, v, days),
-                  "Plan the switch to the next period: its tracker tab, its alignment blocks and its end dates%s. Then update the config and the pinned-block table. Accept this to hear of it again closer to the date." % half,
-                  live="%s:%d" % (v, bucket))
+    days = (end - today).days
+    if days < 0:
+        r.add("DATE_PASSED", "period", "end", "`period.end` (%s) passed %d days ago. Every brief now says the period is over." % (raw, -days),
+              "Move the config to the next period (`references/config.README.md` → Switching to a new period) and re-render the routine. If the brief should keep reporting on this period, accept it.", live=raw)
+    elif days <= warn:
+        bucket = min(b for b in (7, 14, 30, warn) if days <= b)
+        r.add("DATE_NEAR", "period", "end", "`period.end` (%s) is %d days away. The tabs, blocks and dates the config names, and the period notes in the skill, belong to the period that ends then." % (raw, days),
+              "Plan the switch to the next period: `references/config.README.md` → Switching to a new period lists every key to revisit, in order. The period notes (`source-map.md`, `kpi-map.md`, `lob-skills-seed.md`) are rebuilt by a skill change once the new files exist. Accept this to hear of it again closer to the date.",
+              live="%s:%d" % (raw, bucket))
 
 
 def horizon_of(config, today):
-    years = [d.year for d in (date_in(v) for k, v in (config.get("constraints") or {}).items() if k.endswith("_end") and isinstance(v, str)) if d]
-    return max(years) if years else today.year
+    """The last year the config's period reaches: a name with a later year in it marks a later period."""
+    p = config.get("period")
+    end = exact_date(p.get("end")) if isinstance(p, dict) else None
+    return end.year if end else today.year
 
 
 def judge(run_dir):
@@ -1148,8 +1424,8 @@ def judge(run_dir):
     r = Run(run_dir)
     r.horizon = horizon_of(r.config, r.now.date())
     r.log_tab = None
-    for check in (check_sources, check_tabs, check_blocks, check_folders, check_tracker, check_kpi, check_seed,
-                  check_routine, check_config, check_dates):
+    for check in (check_sources, check_tabs, check_blocks, check_folders, check_tracker, check_notes, check_kpi,
+                  check_seed, check_routine, check_config, check_dates):
         check(r)
     try:
         accepted = load_json(r.plan["accepted_path"]).get("accepted") or {}
@@ -1416,6 +1692,166 @@ def cmd_accept(run_dir, numbers, review, code, accepted_path=None):
 
 
 # ── lint: the repo-side check ───────────────────────────────────────────────
+GUARD_FILE = "scripts/period_guard.json"
+# The tabs that carry one period in their name. Their example values, like every value under `period`,
+# may not be typed into a rule.
+PERIOD_TABS = ("sources.main_tracker.tab", "sources.ops_weekly.tab", "sources.org_taxonomy.tab",
+               "sources.okr_kpi_tracker.tabs.initiatives_stale_mirror")
+# A half or a quarter named as a word: H1, H2, Q1 … Q4. A cell address (A1:H1, Sheet!Q4, $H$2, H2:K9) is not one.
+HALF_OR_QUARTER = re.compile(r"(?<![A-Za-z0-9:!$])(?:H[12]|Q[1-4])(?![A-Za-z0-9]|:[A-Z]+\d)")
+# The same joined to its year, either way round: 2027H1, FY26Q3, CY26Q3, 1H27, 3Q2026. A period's id is written so.
+# And the name first, when a fiscal- or calendar-year mark or a four-digit year follows it: Q3FY26, H22026. With two
+# bare digits after it (H226) it reads as a cell address and is let be, as is one after `:`, `!` or `$`. Capitals only:
+# in lower case a duration (1h30) would read as a period.
+YEAR_JOINED = re.compile(
+    r"(?<![A-Za-z0-9])(?:(?:FY|CY)?(?:20)?\d\d(?:H[12]|Q[1-4])|(?:[12]H|[1-4]Q)(?:FY|CY)?(?:20)?\d\d)(?![A-Za-z0-9])"
+    r"|(?<![A-Za-z0-9:!$])(?:H[12]|Q[1-4])(?:(?:FY|CY)(?:20)?\d\d|20\d\d)(?![A-Za-z0-9]|:[A-Z]+\d)")
+# A tracker item or department number: 2.08, 2.x, 4.0. A version (1.22.0) or a longer number is not one.
+ITEM_NUMBER = re.compile(r"(?<![\w.])[1-9]\.(?:\d\d|x|0)(?!\w|\.\w)")
+
+
+def period_blocks(text):
+    """A file's marked period blocks: ([(id, first line, last line)], what is wrong with the marks).
+    A block opens with `<!-- period:start <id> -->` and closes with `<!-- period:end -->`. Lines count from 1."""
+    blocks, errors, opened = [], [], None
+    for i, line in enumerate(text.split("\n"), 1):
+        m = PERIOD_START.search(line)
+        if m:
+            if opened:
+                errors.append("line %d opens a period block inside the one opened on line %d" % (i, opened[1]))
+            opened = (m.group(1), i)
+        elif PERIOD_END.search(line):
+            if opened:
+                blocks.append((opened[0], opened[1], i))
+            else:
+                errors.append("line %d closes a period block that was never opened" % i)
+            opened = None
+        elif line.strip().startswith("<!--") and "period:" in line:
+            errors.append("line %d is a period mark that is not written `<!-- period:start <id> -->` or `<!-- period:end -->`" % i)
+    if opened:
+        errors.append("the period block opened on line %d is never closed" % opened[1])
+    return blocks, errors
+
+
+def instruction_files(skill_dir):
+    """The files a session reads as instructions: every .md and .tmpl in the skill folder, by path."""
+    out = []
+    for root, dirs, names in os.walk(skill_dir):
+        dirs[:] = sorted(d for d in dirs if not d.startswith((".", "__")))
+        out += [os.path.relpath(os.path.join(root, n), skill_dir).replace(os.sep, "/") for n in names if n.endswith((".md", ".tmpl"))]
+    return sorted(out)
+
+
+def frontmatter_lines(text):
+    """The line numbers of a skill file's opening `---` … `---` block, or none."""
+    lines = text.split("\n")
+    if lines[0].strip() != "---":
+        return set()
+    close = next((i for i, line in enumerate(lines[1:], 2) if line.strip() == "---"), None)
+    return set(range(1, close + 1)) if close else set()
+
+
+def description_lines(text):
+    """The line numbers of a skill file's `description:` value inside its opening block: the key's own
+    line and the indented lines under it. The quoted phrases there are the words a user types."""
+    lines, out, inside = text.split("\n"), set(), False
+    for n in sorted(frontmatter_lines(text)):
+        line = lines[n - 1]
+        if re.match(r"description\s*:", line):
+            inside = True
+        elif inside and line[:1].strip():      # the next key, or the closing `---`
+            inside = False
+        if inside:
+            out.add(n)
+    return out
+
+
+def period_values(example):
+    """The values that belong to one period, as the example config holds them: every filled text under
+    `period`, and the tabs that carry a period in their name. Longest first, so a phrase is found before
+    a word inside it."""
+    vals = set()
+
+    def walk(v):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                if not note_key(k):
+                    walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+        elif not unset(v) and not is_none(v):
+            vals.add(v.strip())
+
+    walk(example.get("period"))
+    for path in PERIOD_TABS:
+        v = rrp.lookup(example, path)
+        if not unset(v):
+            vals.add(v.strip())
+    return sorted(vals, key=lambda s: (-len(s), s))
+
+
+def value_pattern(v):
+    """A value as a whole word or phrase: `H2` is not found inside `SH2`."""
+    return re.compile((r"(?<![A-Za-z0-9])" if v[:1].isalnum() else "") + re.escape(v) + (r"(?![A-Za-z0-9])" if v[-1:].isalnum() else ""))
+
+
+def guard_period(skill_dir, example):
+    """The rule that keeps the skill free of any one period (SKB-173). Outside a marked period block, a
+    file a session reads as instructions may not name a half or a quarter, a period value the example
+    config holds, or more item and department numbers than `scripts/period_guard.json` counts for it as
+    examples of the format. Quoted phrases in SKILL.md's own description are a user's words, and are let be."""
+    errors = []
+    try:
+        allowed = load_json(os.path.join(skill_dir, GUARD_FILE)).get("numbers") or {}
+    except OSError:
+        allowed = {}
+    except ValueError as e:
+        return ["%s cannot be read: %s" % (GUARD_FILE, e)]
+    # A value that is itself a half's or a quarter's name is left to the rule below, which knows a cell address from a name.
+    values = [(v, value_pattern(v)) for v in period_values(example) if not HALF_OR_QUARTER.fullmatch(v)]
+    pid = (example.get("period") or {}).get("id") if isinstance(example.get("period"), dict) else None
+    seen = set()
+    for name in instruction_files(skill_dir):
+        seen.add(name)
+        text = read(os.path.join(skill_dir, name))
+        blocks, bad = period_blocks(text)
+        errors += ["%s: %s" % (name, b) for b in bad]
+        if blocks and name.endswith(".tmpl"):
+            errors.append("%s holds a period block: a template is sent as it stands, so its period values come from the config" % name)
+        errors += ["%s:%d is stamped `%s`, and config.example.json's period.id is `%s`: the notes and the example describe one period" % (name, a, i, pid)
+                   for i, a, _b in blocks if pid and i != pid]
+        inside = {n for _i, a, b in blocks for n in range(a, b + 1)}
+        front = description_lines(text) if name == "SKILL.md" else set()
+        numbers, where = 0, []
+        for n, line in enumerate(text.split("\n"), 1):
+            if n in inside:
+                continue
+            if n in front:
+                line = re.sub(r'"[^"\n]*"', '""', line)
+            for v, rx in values:
+                if rx.search(line):
+                    errors.append("%s:%d names `%s`, a value of one period (config.example.json holds it): read it from the config, or move the line into a period block" % (name, n, v))
+                    line = rx.sub(" ", line)
+            named = sorted(set(HALF_OR_QUARTER.findall(line)) | set(YEAR_JOINED.findall(line)))
+            if named:
+                errors.append("%s:%d names %s: a rule names no half and no quarter (read it from the config's `period`, or move the line into a period block)" % (name, n, " and ".join("`%s`" % x for x in named)))
+            found = len(ITEM_NUMBER.findall(line))
+            if found:
+                numbers += found
+                where.append(str(n))
+        entry = allowed.get(name) or {}
+        want = entry.get("count", 0)
+        if numbers != want:
+            at = " (line%s %s)" % ("s" if len(where) > 1 else "", ", ".join(where)) if where else ""
+            errors.append("%s names %d item or department number(s) outside a period block%s, and %s counts %d: move a new one into a period block or read it from the config; if it is an example of the format, correct the count and say why"
+                          % (name, numbers, at, GUARD_FILE, want))
+        elif want and not str(entry.get("why") or "").strip():
+            errors.append("%s counts %d number(s) for %s and does not say why" % (GUARD_FILE, want, name))
+    errors += ["%s counts numbers for `%s`, which is not a file of the skill" % (GUARD_FILE, n) for n in sorted(set(allowed) - seen)]
+    return errors
+
+
 def lint(skill_dir):
     errors = []
     refs = os.path.join(skill_dir, "references")
@@ -1428,13 +1864,21 @@ def lint(skill_dir):
     for a in anchors:
         if not any(anchors_for([a], k, ANCHOR_KINDS) for k in keys):
             errors.append("the table names source `%s`, which config.example.json does not have" % a["key"])
+        refd = [(t, CFG_REF.fullmatch(t)) for t in a["texts"]]
+        # a text read from the config must be there, as text, in the example
+        errors += ["the table reads `%s`, which config.example.json does not hold as text" % m.group(1)
+                   for _t, m in refd if m and not isinstance(rrp.lookup(example, m.group(1)), str)]
         for name in a["files"]:
             path = os.path.join(refs, name)
             if not os.path.exists(path):
                 errors.append("the table names `%s`, which is not in references/" % name)
             elif a["kind"] in ("pin", "also", "tab"):
                 text = read(path)
-                errors += ["the table pins `%s` for `%s`, but %s does not name it" % (t, a["key"], name) for t in a["texts"] if t not in text]
+                for t, m in refd:
+                    if m and not re.search(re.escape(m.group(1)) + r"(?!\w|\.\w)", text):
+                        errors.append("the table reads `%s` for `%s`, but %s does not name that key" % (m.group(1), a["key"], name))
+                    elif not m and t not in text:
+                        errors.append("the table pins `%s` for `%s`, but %s does not name it" % (t, a["key"], name))
         if a["kind"] in ("pin", "also", "tab") and not a["files"]:
             errors.append("the table row for `%s` names no file" % a["key"])
     template = read(os.path.join(refs, "routine-prompt.tmpl"))
@@ -1453,6 +1897,9 @@ def lint(skill_dir):
             errors.append("config.example.json's status_vocab and derive_state.py's KNOWN_STATUSES differ")
     except ImportError:
         pass
+    # the example's own period is sound (its five free texts are placeholders on purpose), and no rule names a period
+    errors += ["config.example.json: " + text for subject, text in period_problems(example) if subject.split(".")[-1] not in FREE_TEXT]
+    errors += guard_period(skill_dir, example)
     return errors
 
 
@@ -1473,28 +1920,32 @@ def _world(tmp):
             "move_log": {"id": "sheet-log", "type": "sheet", "tab": "Move log"},
             "master": {"id": "doc-master", "type": "doc"},
             "weekly": {"id": "doc-weekly", "type": "doc", "tab": "Weekly 2026"},
-            "plan_docs": {"lob_1_0": {"id": "doc-p1", "title": "Marketing plan"}, "lob_9_0_archived": {"id": "doc-p9"}},
+            "plan_docs": {"$children": "any", "lob_1_0": {"id": "doc-p1", "title": "Marketing plan"}, "lob_9_0_archived": {"id": "doc-p9"}},
             "core_folder": {"id": "folder-core", "type": "folder"},
             "notes_folder": {"id": "folder-notes", "type": "folder"},
             "pulse": {"subject_prefix": "[Pulse]"},
         },
         "routine": {"trigger_id": "trig-1"},
-        "constraints": {"q3_end": "2026-09-30", "h2_end": "2026-12-31", "runway_floor_months": 6},
+        "period": {"id": "2026H2", "name": "H2", "end": "2026-12-31",
+                   "quarters": [{"name": "Q3", "end": "2026-09-30", "target_column": "Q3 target"},
+                                {"name": "Q4", "end": "2026-12-31", "target_column": "Q4 target"}],
+                   "blocks": {"vms": "H2 2026 alignment", "plan_docs": "2026-08-06 Refresh", "plan_docs_also": "2026-08-10 Addendum"}},
+        "constraints": {"runway_floor_months": 6},
         "knowledge_check": {"epoch_week": "2026-W30"},
     }
     files = {
         "routine-prompt.tmpl": "Brief for {{gm_name}}, rendered {{today_tpe}}.\n=== STEP 2 ===\nTracker {{sources.main_tracker.id}}, tab {{sources.main_tracker.tab}}.\n"
-                               "Read \"H2 2026 alignment\" and \"2026-08-06 Refresh\". Ledger tabs Weeks and Snapshot.\n=== STEP 6 ===\nH2 ends {{constraints.h2_end}}.\n"
+                               "Read \"{{period.blocks.vms}}\" and \"{{period.blocks.plan_docs}}\". Ledger tabs Weeks and Snapshot.\n=== STEP 6 ===\n{{period.name}} ends {{period.end}}.\n"
                                "The `Check log` tab: " + " · ".join(LOG_HEADER) + ".\n",
-        "source-map.md": "vms: \"H2 2026 alignment\". plans: \"2026-08-06 Refresh\", and a later \"2026-08-10 Addendum\" wins.\n",
-        "kpi-map.md": "| Tracker # | Metric | Class |\n|---|---|---|\n| 1.03 | Articles | AUTO |\n| 2.01 · 2.02 | Builds | SEMI |\n| — | Runway (months) | AUTO |\n",
-        "lob-skills-seed.md": "| LOB | Items | Instrument skills | Gaps |\n|---|---|---|---|\n"
-                              "| 1 | 1.03 | **gm-brief** then `seo-planner` → seo-writer (as-is / to-be) · sales-* | none |\n",
+        "source-map.md": "vms: the block `period.blocks.vms` names. plans: the block `period.blocks.plan_docs` names, and a later one under `period.blocks.plan_docs_also` wins.\n",
+        "kpi-map.md": "# KPI map\n\n<!-- period:start 2026H2 -->\n| Tracker # | Metric | Class |\n|---|---|---|\n| 1.03 | Articles | AUTO |\n| 2.01 · 2.02 | Builds | SEMI |\n| — | Runway (months) | AUTO |\n<!-- period:end -->\n",
+        "lob-skills-seed.md": "<!-- period:start 2026H2 -->\n| LOB | Items | Instrument skills | Gaps |\n|---|---|---|---|\n"
+                              "| 1 | 1.03 | **gm-brief** then `seo-planner` → seo-writer (as-is / to-be) · sales-* | none |\n<!-- period:end -->\n",
         "config.example.json": json.dumps(cfg),
         "knowledge-check.md": "| pin | `vms` | `A row outside the markers is prose` | `nowhere.md` |\n\n" + ANCHORS_START + "\n| Kind | Source key | Text | Named in |\n|---|---|---|---|\n"
-                              "| pin | `vms` | `H2 2026 alignment` | `source-map.md` · `routine-prompt.tmpl` |\n"
-                              "| pin | `plan_docs.*` | `2026-08-06 Refresh` | `source-map.md` · `routine-prompt.tmpl` |\n"
-                              "| also | `plan_docs.*` | `2026-08-10 Addendum` | `source-map.md` |\n"
+                              "| pin | `vms` | `{{period.blocks.vms}}` | `source-map.md` · `routine-prompt.tmpl` |\n"
+                              "| pin | `plan_docs.*` | `{{period.blocks.plan_docs}}` | `source-map.md` · `routine-prompt.tmpl` |\n"
+                              "| also | `plan_docs.*` | `{{period.blocks.plan_docs_also}}` | `source-map.md` |\n"
                               "| watch | `master` | `Paths that are closed` | `source-map.md` |\n"
                               "| tab | `ledger` | `Weeks` · `Snapshot` | `routine-prompt.tmpl` |\n"
                               "| list | `core_folder` | | `source-map.md` |\n" + ANCHORS_END + "\n\n" + "".join("### `%s`\n" % c for c in CODES),
@@ -1628,8 +2079,8 @@ def selftest():
             return json.loads(json.dumps(x))
 
         # the plan is the same every time, and covers what the config names
-        plan_a = build_calls(cfg0, parse_anchors(read(os.path.join(skill, "references", "knowledge-check.md"))))
-        plan_b = build_calls(copy(cfg0), parse_anchors(read(os.path.join(skill, "references", "knowledge-check.md"))))
+        plan_a = build_calls(cfg0, anchors_of(skill, cfg0))
+        plan_b = build_calls(copy(cfg0), anchors_of(skill, copy(cfg0)))
         ok(plan_a == plan_b, "the same config gives the same plan")
         probes = [c["probe"] for c in plan_a]
         ok(probes.count("meta") == 11 and probes.count("tabs") == 4 and probes.count("doctabs") == 1, "one meta per source, tabs per sheet: %s" % probes)
@@ -1727,7 +2178,8 @@ def selftest():
         lv = copy(live0); lv["tracker"][0] = ["#", "Item", "Status"]
         seeded("HEADER_CHANGED", live=lv, text="# · Item · Status")
         lv = copy(live0); lv["docs"]["doc-vms"] = "# Strategy\n\n## Vision\n"
-        seeded("BLOCK_MISSING", live=lv, text="H2 2026 alignment")
+        r, f = seeded("BLOCK_MISSING", live=lv, text="H2 2026 alignment")
+        ok("`period.blocks.vms`" in f["text"] and "`period.blocks.vms`" in f["fix"] and "skill change" not in f["fix"], "a missing pin names the config key that holds it: %s" % f["fix"])
         lv = copy(live0); lv["docs"]["doc-vms"] += "\n## H1 2027 alignment (2027-01-05)\n"
         seeded("BLOCK_NEWER", live=lv, text="H1 2027 alignment (2027-01-05)")
         lv = copy(live0); lv["docs"]["doc-master"] = lv["docs"]["doc-master"].replace("  - no custom GPTs", "  - no custom GPTs\n  - the old tiers are gone")
@@ -1741,9 +2193,45 @@ def selftest():
         lv = copy(live0); lv["kpi"].append(["Ops", "Events", "3.04"])
         seeded("KPI_UNMAPPED", live=lv, text="3.04")
         lv = copy(live0); lv["kpi"] = [row for row in lv["kpi"] if "Runway" not in " ".join(row)]
-        seeded("KPI_GONE", live=lv, text="runway (a row with no tracker number)")
+        seeded("KPI_GONE", live=lv, text="Runway (months) (a row with no tracker number)")
         ok(kpi_keys([("2.01–2.03", "Builds")]) == {"2.01", "2.02", "2.03"}, "a range in a `Tracker #` cell covers the numbers inside it, as kpi_locate reads it")
-        ok(kpi_keys([("2.01·2.02", "Builds"), ("—", "Runway months")]) == {"2.01", "2.02", "word:runway"}, "numbers run together, and a row with no number, keep their reading")
+        ok(kpi_keys([("2.01·2.02", "Builds"), ("—", "Runway months")]) == {"2.01", "2.02", "metric:runway months"}, "numbers run together, and a row with no number, keep their reading")
+        # SKB-153.14: a row with no number is known by its whole metric, in any script, and a merged Metric cell hides no row
+        ok(kpi_keys([("—", "Runway (months)"), ("", "Runway months"), ("—", "Runway burn")]) == {"metric:runway months", "metric:runway burn"},
+           "two metrics that share a first word stay apart, and punctuation does not part a metric from itself")
+        ok(kpi_keys([("—", "營收成長率"), ("—", "ＮＰＳ 分數")]) == {"metric:營收成長率", "metric:nps 分數"} and kpi_keys([("—", "—"), ("", "  ")]) == set(),
+           "a metric with no Latin word has a key, and one with no word at all has none")
+        # a bracketed note the owner writes after a mapped metric's name does not unmap the row, whatever it says
+        noted = lambda note: [[c.replace("Runway months", "Runway months " + note) for c in row] for row in live0["kpi"]]  # noqa: E731
+        lv = copy(live0); lv["kpi"] = noted("(floor 9; basis ~1–2 at break-even)")
+        ok(codes(run(live=lv))[0] == [], "a dashboard metric that is the mapped name and then a bracketed note is the mapped row")
+        lv = copy(live0); lv["kpi"] = noted("of payroll cover")
+        ok(sorted(codes(run(live=lv))[0]) == ["KPI_GONE", "KPI_UNMAPPED"], "one that goes on in plain words is another metric, and both are reported")
+        pm = lambda mapped, live: pair_metrics(dict.fromkeys(mapped, "x"), {metric_key(m): "y" for m in live}, {metric_key(m): m for m in live})  # noqa: E731
+        ok(pm(["metric:runway months"], ["Runway months (floor 9)"]) == {"metric:runway months floor 9": "metric:runway months"}
+           and pm(["metric:runway months"], ["Runway"]) == {} and pm(["metric:runway"], ["Runways (floor 9)"]) == {},
+           "by whole words, and only when the sheet's metric is the longer one")
+        ok(pm(["metric:runway months"], ["Runway (months) (floor 9)"]) and pm(["metric:runway months"], ["Runway months（底線 9）"])
+           and pm(["metric:runway months"], ["Runway months [floor 9]"]), "the name's own bracket is stepped over, and a full-width or a square bracket opens a note too")
+        ok(pm(["metric:runway months"], ["Runway months floor 9"]) == {} and pm(["metric:runway months"], ["Runway months — floor 9"]) == {}
+           and not note_follows(None, 2) and not note_follows("Runway months", 2), "a note that is not in brackets is not taken for one")
+        ok(pm(["metric:revenue"], ["Revenue (recurring) growth rate"]) == {} and pm(["metric:revenue"], ["Revenue (recurring) (monthly)"])
+           and pm(["metric:revenue"], ["Revenue (net (of tax))"]) == {} and pm(["metric:revenue"], ["Revenue (recurring)*"]) == {},
+           "a row that goes on after its note is another metric; two notes pair, and a bracket inside its own kind or a mark after the note does not")
+        ok(pm(["metric:runway"], ["Runway (months)", "Runway (burn)"]) == {}, "two rows written so after one mapped name are not paired")
+        ok(pm(["metric:net", "metric:net monthly"], ["Net (monthly) (burn)"]) == {}, "and neither is a row two mapped names claim")
+        ok(pm(["metric:runway months"], ["Runway months", "Runway months (floor 9)"]) == {}, "a mapped name the dashboard still holds as written claims no other row")
+        lv = copy(live0); lv["kpi"] = noted("(floor 9)") + [["Fin", "Runway months (basis 2)", "—"]]
+        ok(sorted(codes(run(live=lv))[0]) == ["KPI_GONE", "KPI_UNMAPPED", "KPI_UNMAPPED"], "when two rows are written so after the mapped name, all three are reported")
+        lv = copy(live0); lv["kpi"] = noted("(floor 9)") + [["Fin", "Runway months to the raise", "—"]]
+        r, f = seeded("KPI_UNMAPPED", live=lv, text="Runway months to the raise")
+        ok(f["subject"] == "metric:runway months to the raise", "beside the noted row, a row in plain words is the one new row: %s" % f["subject"])
+        lv = copy(live0); lv["kpi"].append(["Ops", "Runway burn", "—"])
+        r, f = seeded("KPI_UNMAPPED", live=lv, text="Runway burn (a row with no tracker number)")
+        ok(f["subject"] == "metric:runway burn", "a metric that starts with a mapped metric's first word is a row of its own: %s" % f["subject"])
+        lv = copy(live0); lv["kpi"] += [["Ops", "", "3.04"], ["", "", ""], ["Ops", "", "—"]]
+        r, f = seeded("KPI_UNMAPPED", live=lv, text="3.04")
+        ok(f["subject"] == "3.04", "a row whose Metric cell a merge left blank is kept when its tracker number is filled, and a row with neither is not")
         lv = copy(live0); lv["kpi"] = [["Sales", "Builds", "2.01–2.03"] if "Builds" in row else row for row in lv["kpi"]]
         got = codes(run(live=lv))[0]
         ok(got == ["KPI_UNMAPPED"], "a dashboard range covers the mapped 2.02 inside it, so only 2.03 is new: %s" % got)
@@ -1763,20 +2251,162 @@ def selftest():
         seeded("ROUTINE_OFF", live=lv)
         cf = copy(cfg0); del cf["gm_name"]
         seeded("CFG_PLACEHOLDER", cfg=cf, text="`gm_name`")
+        _, _, lacks = compare_prompt("Plans: {{sources.plan_docs.*.id}}", {"sources": {"plan_docs": {"lob_1_0": {"id": "a"}, "lob_2_0": {"title": "no id"}}}}, "")
+        ok(lacks == ["sources.plan_docs.lob_2_0.id"], "a plan doc with no id is named by its own key, not by the template's `*`: %s" % lacks)
+        same, _, lacks = compare_prompt("Plans: {{sources.plan_docs.*.id}}", {"sources": {"plan_docs": {"lob_1_0": {"id": "a"}, "lob_2_0": "none", "lob_3_0": "b"}}},
+                                        'Plans: {"lob_1_0": "a", "lob_2_0": "none", "lob_3_0": "b"}')
+        ok(same is True and lacks == [], "a plan doc written as a bare id, or a bare `none`, renders as the check reads it: %s %s" % (same, lacks))
         cf = copy(cfg0); cf["sources"]["old_map"] = {"id": "doc-p9", "type": "doc"}; cf["sources"]["plan_docs"]["lob_7_0"] = {"id": "doc-p9"}
         cf["sources"]["plan_docs"]["lob_5_0_archived"] = {"id": "doc-p9"}; cf["_comment"] = "a note"; cf["sources"]["vms"]["title"] = "<the Doc's name>"
+        cf["sources"]["pulse"]["extra"] = "x"
         r, f = seeded("CFG_KEY_UNKNOWN", cfg=cf, n=2)
-        ok(sorted(x["subject"] for x in r.findings if x["code"] == "CFG_KEY_UNKNOWN") == ["sources.old_map", "sources.plan_docs.lob_7_0"], "notes, archived pointers and placeholder titles are not findings")
-        cf = copy(cfg0); cf["constraints"]["q3_end"] = "2026-06-30"
-        seeded("DATE_PASSED", cfg=cf, text="passed 32 days ago")
-        cf = copy(cfg0); cf["constraints"]["q3_end"] = "2026-08-20"
-        r, f = seeded("DATE_NEAR", cfg=cf, text="19 days away")
-        near = copy(cfg0); near["constraints"]["q3_end"] = "2026-08-06"
-        ok(next(x for x in judge(run(cfg=near))[0].findings if x["code"] == "DATE_NEAR")["sig"] != f["sig"], "a nearer date is a new finding even when accepted before")
-        ok("source-map.md" not in f["fix"], "a quarter's end does not point at the half's own lines: %s" % f["fix"])
-        cf = copy(cfg0); cf["constraints"]["h2_end"] = "2026-08-20"
-        h2 = [x for x in judge(run(cfg=cf))[0].findings if x["code"] == "DATE_NEAR" and x["subject"] == "h2_end"]
-        ok(len(h2) == 1 and "source-map.md" in h2[0]["fix"], "a half's end names the lines source-map.md keeps for that half")
+        ok(sorted(x["subject"] for x in r.findings if x["code"] == "CFG_KEY_UNKNOWN") == ["sources.old_map", "sources.pulse.extra"],
+           "notes, archived pointers, placeholder titles and a new key in an open set (plan_docs) are not findings; a new key in a closed one is")
+
+        def with_period(end=None, q0=None, q1=None, **more):
+            """The made-up config with another period. The second quarter ends with the period unless q1 says otherwise."""
+            c = copy(cfg0)
+            if end is not None:
+                c["period"]["end"] = end
+                c["period"]["quarters"][1]["end"] = end
+            if q1 is not None:
+                c["period"]["quarters"][1]["end"] = q1
+            if q0 is not None:
+                c["period"]["quarters"][0]["end"] = q0
+            c["period"].update(more)
+            return c
+
+        # the period's end (SKB-173): passed, near, and a quarter's end that says nothing
+        r, f = seeded("DATE_PASSED", cfg=with_period(end="2026-06-30", q0="2026-03-31"), text="passed 32 days ago")
+        ok(f["key"] == "DATE_PASSED:period:end" and "config.README.md" in f["fix"], "a passed period points at the switch list: %s" % f["fix"])
+        r, f = seeded("DATE_NEAR", cfg=with_period(end="2026-08-20", q0="2026-06-30"), text="19 days away")
+        ok(f["key"] == "DATE_NEAR:period:end" and "config.README.md" in f["fix"], "so does a period about to end: %s" % f["fix"])
+        near = [x for x in judge(run(cfg=with_period(end="2026-08-06", q0="2026-06-30")))[0].findings if x["code"] == "DATE_NEAR"]
+        ok(len(near) == 1 and near[0]["sig"] != f["sig"], "a nearer date is a new finding even when accepted before")
+        ok(codes(run(cfg=with_period(q0="2026-07-31")))[0] == [], "a quarter's end that has passed, with the next one ahead, is nothing to report")
+        ok(codes(run(cfg=with_period(q0="2026-08-05")))[0] == [], "nor is a quarter's end that is near")
+        ok(horizon_of(cfg0, dt.date(2030, 1, 1)) == 2026 and horizon_of({"period": {"end": "soon"}}, dt.date(2030, 1, 1)) == 2030 and horizon_of({}, dt.date(2031, 5, 5)) == 2031,
+           "the horizon is the year the period ends in, or this year when no period says")
+
+        # a period that is not sound is something to fix (CFG_PERIOD): each fault once, by its key
+        one_quarter = copy(cfg0); one_quarter["period"]["quarters"] = one_quarter["period"]["quarters"][:1]
+        no_ledger = copy(cfg0); no_ledger["sources"]["ledger"]["id"] = "none"
+        for what, bad_cfg, subject, text in (
+                ("a date that is no date", with_period(end="2026-13-45", q1="2026-12-31"), "period.end", "is not a date written YYYY-MM-DD"),
+                ("a date with words round it", with_period(end="ends 2026-12-31", q1="2026-12-31"), "period.end", "is not a date written YYYY-MM-DD"),
+                ("a quarter's date that is no date", with_period(q0="Sep 30"), "period.quarters.0.end", "is not a date written YYYY-MM-DD"),
+                ("quarters out of order", with_period(q0="2027-01-31"), "period.quarters", "out of order"),
+                ("a second quarter that does not end with the period", with_period(q1="2026-11-30"), "period.quarters.1.end", "must be the same date"),
+                ("one quarter in place of two", one_quarter, "period.quarters", "exactly two quarters"),
+                ("an id left as the example's placeholder", with_period(id="<the cycle id>"), "period.id", "is not set"),
+                ("a free text left as the example's placeholder", with_period(facts="<the period's thesis>"), "period.facts", "placeholder"),
+                ("a source no brief can run without, set to none", no_ledger, "sources.ledger", "no brief can run without"),
+                ("an id with a space after it", with_period(id="2026H2 "), "period.id", "has a space before or after it"),
+        ):
+            got, r, c = codes(run(cfg=bad_cfg))
+            bad = [x for x in r.findings if x["code"] == "CFG_PERIOD"]
+            ok(got == ["CFG_PERIOD"] and bad[0]["subject"] == subject and text in bad[0]["text"] and bad[0]["class"] == "fix",
+               "%s is one thing to fix: %s %s" % (what, got, [x["text"] for x in bad]))
+        ok(period_problems(cfg0) == [] and period_problems({}) == [] and period_problems({"period": {}}) == [], "a sound period, and one that is not there at all, raise nothing here")
+        ok(period_problems({"period": {"id": None, "end": None, "quarters": None}}) == [], "a null is an absent key, which the routine prompt reports")
+        spaced = copy(cfg0); spaced["period"]["blocks"]["vms"] = " H2 2026 alignment"; spaced["period"]["quarters"][1]["target_column"] = "Q4 target\t"; spaced["period"]["end"] = "2026-12-31 "
+        ok([k for k, _t in period_problems(spaced)] == ["period.end", "period.quarters.1.target_column", "period.blocks.vms"] and '"\\u0020H2 2026 alignment"' in period_problems(spaced)[2][1],
+           "a date, a column and a heading with a space at an end are each named, spelled out: %s" % period_problems(spaced))
+        for path, value in (("name", "H2 "), ("end", " 2026-12-31"), ("quarters.0.name", " Q3"), ("quarters.0.end", "2026-09-30 "),
+                            ("quarters.1.end", "2026-12-31\n"), ("quarters.1.target_column", "Q4 target ")):
+            cf = copy(cfg0); node = cf["period"]; steps = path.split(".")
+            for t in steps[:-1]:
+                node = node[int(t)] if t.isdigit() else node[t]
+            node[steps[-1]] = value
+            got, r, c = codes(run(cfg=cf))
+            ok(got == ["CFG_PERIOD"] and r.findings[0]["subject"] == "period." + path, "`period.%s` with a space at an end is one thing to fix, and nothing else: %s" % (path, [(x["code"], x["subject"]) for x in r.findings]))
+        cf = copy(cfg0); cf["period"]["blocks"]["vms"] = " H2 2026 alignment "
+        got, r, c = codes(run(cfg=cf))
+        ok(got == ["CFG_PERIOD"] and r.findings[0]["subject"] == "period.blocks.vms", "a heading with a space at its ends is one thing to fix, and the Doc is judged against the heading meant: %s" % got)
+        # a key the example lists under `period` and the prompt does not use is asked for too: only a local run reads it
+        cf = copy(cfg0); del cf["period"]["quarters"][0]["target_column"]
+        r, f = seeded("CFG_PLACEHOLDER", cfg=cf, text="a local run of the brief reads")
+        ok(f["subject"] == "period.quarters.0.target_column", "the key is named by its path: %s" % f["subject"])
+        cf = copy(cfg0); cf["period"]["quarters"][0]["target_column"] = None
+        seeded("CFG_PLACEHOLDER", cfg=cf, text="`period.quarters.0.target_column`")
+        ok(leaf_paths({"a": {"$n": 1, "b": [1, {"c": 2}]}, "d": 3}, ["x"]) == ["x.a.b.0", "x.a.b.1.c", "x.d"], "a block's values by their paths, notes left out")
+        # a source the example names a tab for must name one: a Doc's tabs are read only when a tab is named
+        cf = copy(cfg0); del cf["sources"]["weekly"]["tab"]
+        d = run(cfg=cf)
+        got, r, c = codes(d)
+        ok(got == ["CFG_PLACEHOLDER"] and r.findings[0]["subject"] == "sources.weekly.tab" and "cannot tell whether the tab is still there" in r.findings[0]["text"]
+           and not any(x["probe"] == "doctabs" for x in load_json(os.path.join(d, "plan.json"))["calls"]),
+           "a source with no tab named is something to fix, where it was a tab check dropped in silence: %s" % got)
+        cf = copy(cfg0); del cf["sources"]["weekly"]["tab"]; cf["sources"]["weekly"]["authoritative_tab"] = "Weekly 2026"
+        d = run(cfg=cf)
+        got, r, c = codes(d)
+        ok(got == ["CFG_PLACEHOLDER"] and "older key `authoritative_tab`" in r.findings[0]["text"] and r.findings[0]["fix"].startswith("Rename `authoritative_tab` to `tab`")
+           and any(x["probe"] == "doctabs" for x in load_json(os.path.join(d, "plan.json"))["calls"]),
+           "a name under the older key is asked to move, and its tab is still checked meanwhile: %s" % got)
+        cf = copy(cfg0); del cf["sources"]["weekly"]["tab"]; cf["sources"]["weekly"]["id"] = "none"
+        ok(codes(run(cfg=cf))[0] == [], "and a source switched off needs none")
+        no_log = copy(cfg0); no_log["sources"]["move_log"]["id"] = "none"
+        no_log_path = os.path.join(tmp, "no-log.json")
+        with open(no_log_path, "w", encoding="utf-8") as fh:
+            json.dump(no_log, fh)
+        try:
+            make_plan(no_log_path, state, os.path.join(tmp, "no-log-run"), "2026-W31", True, at=at, accepted=accepted, skill_dir=skill)
+            ok(False, "a delivering run must refuse a move log set to none")
+        except ValueError:
+            ok(True, "a delivering run refuses a move log set to none")
+
+        # a source the period does not have is `none` (SKB-173): no read is planned for it, and nothing is said
+        cf = copy(cfg0); cf["sources"]["notes_folder"]["id"] = "none"; cf["sources"]["plan_docs"]["lob_2_0"] = "none"; cf["sources"]["weekly"]["id"] = " None "
+        d = run(cfg=cf)
+        planned = load_json(os.path.join(d, "plan.json"))["calls"]
+        ok(not any(c["source"] in ("notes_folder", "plan_docs.lob_2_0", "weekly") or any(is_none(v) for v in c["args"].values()) for c in planned),
+           "no read is planned for a source set to none: %s" % sorted({c["source"] for c in planned}))
+        ok(codes(d)[0] == [] and judge(d)[0].off == ["notes_folder", "plan_docs.lob_2_0", "weekly"], "and nothing is reported about it: %s" % codes(d)[0])
+        cf = copy(cfg0); cf["sources"]["master"]["id"] = "none"
+        seeded("FOLDER_NEW", cfg=cf, text="the config does not point at: `Master`")   # its file still sits in a listed folder, and is now nobody's
+
+        # the pinned headings come from the config's period.blocks (SKB-173)
+        cf = copy(cfg0); cf["period"]["blocks"]["vms"] = "H1 2027 alignment"
+        r, f = seeded("BLOCK_MISSING", cfg=cf, text="H1 2027 alignment")
+        ok("`period.blocks.vms`" in f["text"], "the heading looked for is the config's: %s" % f["text"])
+        cf = copy(cfg0); cf["period"]["blocks"]["vms"] = "none"
+        lv = copy(live0); lv["docs"]["doc-vms"] = "# Strategy\n\n## Vision\n"
+        d = run(cfg=cf, live=lv)
+        ok(codes(d)[0] == [] and not any(c["probe"] == "doc" and c["source"] == "vms" for c in load_json(os.path.join(d, "plan.json"))["calls"]),
+           "a block set to none is not looked for, and its Doc is not read for it")
+        cf = copy(cfg0); cf["period"]["blocks"]["plan_docs_also"] = "none"
+        r, f = seeded("BLOCK_NEWER", cfg=cf, text="2026-08-10 Addendum")
+        ok("`period.blocks.plan_docs`" in f["fix"] and "pinned-block table" not in f["fix"], "a newer block is pinned in the config, not in the skill: %s" % f["fix"])
+        cf = copy(cfg0); del cf["period"]["blocks"]["plan_docs_also"]
+        got, r, c = codes(run(cfg=cf))
+        gone = [x for x in r.findings if x["code"] == "CFG_PLACEHOLDER"]
+        ok(sorted(got) == ["BLOCK_NEWER", "CFG_PLACEHOLDER"] and gone[0]["subject"] == "period.blocks.plan_docs_also" and "pinned-block table" in gone[0]["text"],
+           "a pin whose key the config does not hold is something to fix, never a silent skip: %s" % got)
+        for what, value in (("left as a placeholder", "<the heading>"), ("left empty", ""), ("not text", 7)):
+            cf = copy(cfg0); cf["period"]["blocks"]["vms"] = value
+            got, r, c = codes(run(cfg=cf))
+            ok(got == ["CFG_PLACEHOLDER"] and r.findings[0]["subject"] == "period.blocks.vms" and "pinned-block table" in r.findings[0]["text"], "a pin %s is something to fix: %s" % (what, got))
+        cf = copy(cfg0); del cf["period"]["blocks"]["vms"]
+        got, r, c = codes(run(cfg=cf))
+        ok(got == ["CFG_PLACEHOLDER"] and "routine prompt needs" in r.findings[0]["text"], "a key the prompt needs too is reported once, as the prompt's: %s" % got)
+        rows_r, keys_r = resolve_anchors([{"kind": "pin", "key": "vms", "texts": ["{{period.blocks.vms}}", "Typed"], "files": []},
+                                          {"kind": "pin", "key": "x", "texts": ["{{period.blocks.gone}}"], "files": []},
+                                          {"kind": "list", "key": "core_folder", "texts": [], "files": []}], cfg0)
+        ok([(a["key"], a["texts"]) for a in rows_r] == [("vms", ["H2 2026 alignment", "Typed"]), ("core_folder", [])] and keys_r == ["period.blocks.gone"]
+           and rows_r[0]["from"] == {"H2 2026 alignment": "period.blocks.vms"}, "a table row keeps its typed texts, takes the config's, and a row left with none goes: %s" % rows_r)
+
+        # period notes written for another period (SKB-173): said once a file, and not compared row by row
+        lv = copy(live0); lv["kpi"].append(["Ops", "Events", "3.04"]); lv["atlas"] = ["gm-brief"]
+        ok(set(codes(run(live=lv))[0]) == {"KPI_UNMAPPED", "SEED_SKILL_GONE"}, "the notes of the config's own period are compared row by row")
+        d = run(cfg=with_period(id="2027H1"), live=lv)
+        got, r, c = codes(d)
+        notes = [x for x in r.findings if x["code"] == "MAP_PERIOD"]
+        ok(got == ["MAP_PERIOD", "MAP_PERIOD"] and [x["subject"] for x in notes] == ["kpi-map.md", "lob-skills-seed.md"] and all(x["class"] == "review" for x in notes),
+           "notes of another period are one finding a file, and no row of them is compared: %s" % got)
+        ok("`2026H2`" in notes[0]["text"] and "`2027H1`" in notes[0]["text"] and "does not use them" in notes[0]["text"], "it names both periods: %s" % notes[0]["text"])
+        ok(rc(cmd_compare, d) == 1 and rc(cmd_accept, d, [], True, None) == 0, "the owner accepts it until the notes are rebuilt")
+        ok(codes(run(cfg=with_period(id="2027H1"), live=lv))[0] == [], "then it is quiet")
+        ok(codes(run(cfg=with_period(id="2027H2"), live=lv))[0] == ["MAP_PERIOD", "MAP_PERIOD"], "and it comes back when the config moves to yet another period")
 
         # accepted, until the live value changes
         lv = copy(live0); lv["folders"]["folder-core"].append(["Deck 2026", "file-deck", "application/pdf"])
@@ -2016,7 +2646,8 @@ def selftest():
         left = sorted(os.listdir(os.path.join(state, "runs")))
         ok(left == ["2026-W31-001", "2026-W40-002", "2026-W40-003", "2026-W40-004", "2026-W40-005"], "old run folders go, the newest four and the current one stay: %s" % left)
         refs = os.path.join(skill, "references")
-        for name, old, new, want in (("source-map.md", "H2 2026 alignment", "H1 2027 alignment", "does not name it"),
+        for name, old, new, want in (("source-map.md", "`period.blocks.vms` names", "`period.blocks.vmz` names", "does not name that key"),
+                                     ("knowledge-check.md", "{{period.blocks.plan_docs_also}}", "{{period.blocks.addendum}}", "does not hold as text"),
                                      ("routine-prompt.tmpl", "{{gm_name}}", "{{gm_title}}", "has no `gm_title`"),
                                      ("routine-prompt.tmpl", "ran_at_utc", "ran_at", "does not name the `Check log` tab"),
                                      ("knowledge-check.md", "### `DATE_NEAR`", "### `DATE_SOON`", "does not describe `DATE_NEAR`"),
@@ -2028,6 +2659,101 @@ def selftest():
             ok(any(want in e for e in errs), "lint catches %s in %s: %s" % (new, name, errs))
             with open(os.path.join(refs, name), "w", encoding="utf-8") as f:
                 f.write(before)
+        # no rule names a period (SKB-173): outside a marked block, a half, a quarter, a period value the
+        # example holds or an uncounted item number fails lint, by file and line
+        sm = os.path.join(refs, "source-map.md")
+        base = read(sm)
+
+        def linted(extra):
+            """lint with `extra` added to source-map.md, which is then put back."""
+            with open(sm, "w", encoding="utf-8") as f:
+                f.write(base + extra)
+            try:
+                return lint(skill)
+            finally:
+                with open(sm, "w", encoding="utf-8") as f:
+                    f.write(base)
+
+        for what, extra, want in (
+                ("a half", "The H2 tracker is the status source.\n", "references/source-map.md:2 names `H2`"),
+                ("a quarter", "Count the days to Q3 end.\n", "references/source-map.md:2 names `Q3`"),
+                ("a half the example does not hold", "Plan for H1 next.\n", "references/source-map.md:2 names `H1`: a rule names no half"),
+                ("a half joined to its year", "Read the 2027H1 tracker first.\n", "references/source-map.md:2 names `2027H1`: a rule names no half"),
+                ("a quarter joined to a fiscal year", "Judge against FY26Q3.\n", "references/source-map.md:2 names `FY26Q3`"),
+                ("a quarter written before its year", "Close 3Q26 first.\n", "references/source-map.md:2 names `3Q26`"),
+                ("a period value", "Read the 2026-08-06 Refresh block.\n", "references/source-map.md:2 names `2026-08-06 Refresh`, a value of one period"),
+                ("a tab that carries a period", "Read the tab H2 items.\n", "references/source-map.md:2 names `H2 items`, a value of one period"),
+                ("an item number", "Evidence for 4.05 is the course tracker.\n", "references/source-map.md names 1 item or department number(s) outside a period block (line 2)"),
+                ("a family of items", "CRM deals for 2.x.\n", "references/source-map.md names 1 item or department number(s)"),
+                ("a department number", "LOB 4.0 owns it.\n", "references/source-map.md names 1 item or department number(s)"),
+                ("a quarter written before its year", "The Q3FY26 plan.\n", "references/source-map.md:2 names `Q3FY26`"),
+                ("a half written before a four-digit year", "Targets for H22027.\n", "references/source-map.md:2 names `H22027`"),
+                ("a block left open", "<!-- period:start 2026H2 -->\nnotes\n", "the period block opened on line 2 is never closed"),
+                ("a block of another period than the example's", "<!-- period:start 2027H1 -->\nnotes\n<!-- period:end -->\n", "references/source-map.md:2 is stamped `2027H1`"),
+                ("a mark written loosely", "<!-- period:begin 2026H2 -->\n", "line 2 is a period mark that is not written"),
+        ):
+            errs = linted(extra)
+            ok(any(want in e for e in errs), "lint catches %s: %s" % (what, errs))
+        for what, extra in (
+                ("inside a marked block", "<!-- period:start 2026H2 -->\nThe H2 tracker: Q3 target, 2026-08-06 Refresh, items 4.05 and 2.x, LOB 4.0.\n<!-- period:end -->\n"),
+                ("a cell address", "Header in A1:H1, total in Sheet!Q4, anchor $H$2, range H2:K9.\n"),
+                ("an id that only holds such letters", "File 12Q3ab and a26H1, cell A12Q3, week 2026-W45, 120H2 rows.\n"),
+                ("a cell address that looks like a period before its year", "Total in H226, range A2:H22026, cell Sheet!Q32026, a wait of 1h30.\n"),
+                ("a version or a longer number", "zynkr-gm 1.22.0 reads 12.50 rows; v2.05x; 0.75; step 3.1.\n"),
+                ("a mark quoted in a sentence", "A block opens with `<!-- period:start <id> -->` and closes with `<!-- period:end -->`.\n"),
+        ):
+            errs = linted(extra)
+            ok(errs == [], "lint lets %s be: %s" % (what, errs))
+        ok(HALF_OR_QUARTER.findall("H1 H2 Q1 Q4 Q5 H3 SH2 H2O AQ3 A1:H1 x!Q4 H2:K9 (Q3)") == ["H1", "H2", "Q1", "Q4", "Q3"], "a half or a quarter is a word of its own")
+        ok(YEAR_JOINED.findall("2027H1 FY26Q3 FY2027H2 26Q4 1H27 3Q2026 2HFY27 2026 H2 12Q3ab a26H1 2027H3 5Q26 2026-W45") == ["2027H1", "FY26Q3", "FY2027H2", "26Q4", "1H27", "3Q2026", "2HFY27"],
+           "a half or a quarter joined to its year, either way round")
+        ok(YEAR_JOINED.findall("Q3FY26 H2FY2026 CY26Q3 H22026 Q4CY27 2HCY27 H226 x!H22026 A2:H22026 $Q$32026 H22026:K9 2026h2 1h30 Q52026")
+           == ["Q3FY26", "H2FY2026", "CY26Q3", "H22026", "Q4CY27", "2HCY27"], "and written before its year, with a year mark or four digits")
+        ok(ITEM_NUMBER.findall("2.08 2.x 4.0 1.22.0 v2.05 12.50 0.75 3.1 2.08. (4.01–4.03) #2.05") == ["2.08", "2.x", "4.0", "2.08", "4.01", "4.03", "2.05"], "an item or department number, and not a version")
+        ok(period_blocks("a\n<!-- period:start 2026H2 -->\nb\n<!-- period:end -->\nc\n<!-- period:start X -->\n<!-- period:end -->\n") == ([("2026H2", 2, 4), ("X", 6, 7)], []), "period blocks by their lines")
+        ok(period_values(cfg0)[:2] == ["2026-08-10 Addendum", "2026-08-06 Refresh"] and "H2 items" in period_values(cfg0) and "Q3 target" in period_values(cfg0)
+           and "KPI Dashboard" not in period_values(cfg0), "the example's period values: everything under period, and the tabs that carry a period: %s" % period_values(cfg0))
+
+        skill_md = os.path.join(skill, "SKILL.md")
+
+        def with_skill(front, more=""):
+            """lint with a SKILL.md whose description is `front`, and `more` as the lines after it."""
+            with open(skill_md, "w", encoding="utf-8") as f:
+                f.write("---\nname: gm\ndescription: >-\n  %s\n%s---\n\n# gm\n" % (front, more))
+            try:
+                return lint(skill)
+            finally:
+                os.remove(skill_md)
+
+        ok(with_skill('Reads the tracker. Trigger on "H2 進度盤點", "Q3 review".') == [], "a user's quoted words in the description may name a half")
+        errs = with_skill('Reads the H2 tracker. Trigger on "GM brief".')
+        ok(any("SKILL.md:4 names `H2`" in e for e in errs), "the description's own words may not: %s" % errs)
+        errs = with_skill('Reads the tracker. Trigger on "H2 進度盤點".', 'input: "For the H2 tracker and item 2.08."\n')
+        ok(any("SKILL.md:5 names `H2`" in e for e in errs) and any("SKILL.md names 1 item or department number(s)" in e for e in errs),
+           "a quoted value of another key is the skill's own text, not a user's words: %s" % errs)
+        ok(description_lines("---\nname: x\ndescription: >-\n  one\n\n  two\ninput: \"q\"\n---\nbody\n") == {3, 4, 5, 6}
+           and description_lines("---\ndescription: \"one line\"\nname: x\n---\n") == {2} and description_lines("no front matter\n") == set(),
+           "the description's lines: its key's line and the indented lines under it")
+
+        guard = os.path.join(skill, "scripts", "period_guard.json")
+        os.makedirs(os.path.dirname(guard))
+
+        def with_guard(numbers, extra):
+            """lint with a count of examples for the skill's files, and `extra` added to source-map.md."""
+            with open(guard, "w", encoding="utf-8") as f:
+                json.dump({"numbers": numbers}, f)
+            try:
+                return linted(extra)
+            finally:
+                os.remove(guard)
+
+        one = "A row's number looks like `2.08`.\n"
+        counted = {"references/source-map.md": {"count": 1, "why": "one example of the format"}}
+        ok(with_guard(counted, one) == [], "an example of the format, counted with its reason, passes")
+        ok(any("names 2 item or department number(s) outside a period block (lines 2, 3)" in e and "counts 1" in e for e in with_guard(counted, one + "And 4.05 is the course.\n")), "one more than counted fails, and the lines are named")
+        ok(any("names 0 item or department number(s)" in e and "counts 1" in e for e in with_guard(counted, "")), "and so does one fewer: the count is exact")
+        ok(any("does not say why" in e for e in with_guard({"references/source-map.md": {"count": 1}}, one)), "a count with no reason fails")
+        ok(any("not a file of the skill" in e for e in with_guard({"references/gone.md": {"count": 1, "why": "x"}}, "")), "a count for a file the skill does not have fails")
     print("knowledge_check.py selftest: all checks passed (%d)" % checks)
     return 0
 
@@ -2080,8 +2806,7 @@ def main(argv=None):
             config = load_json(cfg_path)
             week = args.week or check_week(now_in(config, args.at), config)[0]
             if args.show:
-                anchors = parse_anchors(read(os.path.join(os.path.dirname(HERE), "references", "knowledge-check.md")))
-                print(json.dumps(build_calls(config, anchors), ensure_ascii=False, indent=1))
+                print(json.dumps(build_calls(config, anchors_of(os.path.dirname(HERE), config)), ensure_ascii=False, indent=1))
                 return 0
             if not args.run:
                 ap.error("plan needs --run <folder> (or --print)")

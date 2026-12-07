@@ -20,11 +20,16 @@
 >      <(strip planning-tracker-sync/references/derived-state-rules.md) && echo "no drift"
 > ```
 >
-> Expect 33 body lines each side and no output. Any output means the two have drifted and the copy
-> must be refreshed. (Checked 2026-08-17: identical, and verified the check does fail on a seeded
-> one-word change — a drift check that cannot fail is worse than none.)
+> Expect 44 body lines each side, and four lines of difference, each on purpose: the
+> `PROPOSE_DONE` row (this file's wording is the newer one), and, since SKB-173, the opening
+> paragraph, the *Inputs* line and the `STALLED` row, where this file names the tracker's tab and
+> the evidence routing by config key and asks for a snapshot of the period, and the copy still
+> writes one period's values out. No threshold and no state name
+> differs. Any other output means the two have drifted and the copy must be refreshed. (Checked
+> 2026-08-17: identical then, and verified the check does fail on a seeded one-word change — a drift
+> check that cannot fail is worse than none.)
 
-The Main Tracker 「H2 專案項目」 uses five statuses — **未開始 / 進行中 / 放棄 / 完成 / 暫停**. 完成 and 暫停 were added by the GM on **2026-08-24** (4.01 企業 AI 診斷 → 完成, 4.07 Vibe Coding → 暫停); before that the vocab was three values and this file said so. There is still no 延遲 — that stays inferred (OVERDUE). Most `開始`/`結束` cells hold the literal placeholder `YYYY-MM-DD`, and [3.1] Metrics are mostly bare `#`. Everything below is therefore **inferred** and reported as flags with evidence. The skill never edits the tracker (owners push schedules); it proposes.
+The Main Tracker (the tab the config names in `sources.main_tracker.tab`) uses five statuses — **未開始 / 進行中 / 放棄 / 完成 / 暫停**. 完成 and 暫停 were added by the GM on **2026-08-24** (企業 AI 診斷 → 完成, Vibe Coding → 暫停); before that the vocab was three values and this file said so. There is still no 延遲 — that stays inferred (OVERDUE). Most `開始`/`結束` cells hold the literal placeholder `YYYY-MM-DD`, and [3.1] Metrics are mostly bare `#`. Everything below is therefore **inferred** and reported as flags with evidence. The skill never edits the tracker (owners push schedules); it proposes.
 
 **Status classes** — every rule below keys off these, not off single values:
 
@@ -38,7 +43,7 @@ The Main Tracker 「H2 專案項目」 uses five statuses — **未開始 / 進�
 
 ## Inputs
 
-- `today` (config `timezone`), tracker rows (`#`, `項目`, `Priority`, `負責人`, `開始`, `結束`, `狀態`, `備註`), previous tracker snapshot(s) with dates — since 2026-10-02 the Weekly Ledger's `Snapshot` tab, one copy per Friday (SKB-044; read with zynkr-gm's `scripts/ledger_read.py`), newest **two** [3.1] weekly blocks, activity signals from function SOTs (CRM deals/tasks for 2.x/4.01; ops heal 修復清單 for 3.x; course tracker for 4.05/4.07; CMS `articles` for 1.03), plan-doc Refresh blocks (labels + expected date ranges).
+- `today` (config `timezone`), tracker rows (`#`, `項目`, `Priority`, `負責人`, `開始`, `結束`, `狀態`, `備註`), previous tracker snapshot(s) with dates — since 2026-10-02 the Weekly Ledger's `Snapshot` tab, one copy per Friday (SKB-044; read with zynkr-gm's `scripts/ledger_read.py`), newest **two** [3.1] weekly blocks, activity signals from function SOTs (CRM deals/tasks · ops heal 修復清單 · course tracker · CMS `articles`; which tracker items each one is evidence for is the config's to say, in `period.evidence`), plan-doc Refresh blocks (labels + expected date ranges).
 - Date parsing: ISO `YYYY-MM-DD` → date. Literal `YYYY-MM-DD`, empty, or unparseable → **undated**. `MM-DD` / `M/D` → current year, `date_inferred=true` (say so in evidence). Never guess a year silently.
 - Rows with a TERMINAL 狀態 (放棄 · 完成) are excluded from all states and from the per-owner rollup (surface only in the tracker delta when newly set, plus the `done` / `dropped` id lists). Rows with 狀態 = 暫停 keep their owner but take no schedule flag. Unknown 狀態 value → `UNKNOWN_STATUS`, surface it, do not map it.
 
@@ -53,7 +58,7 @@ The Main Tracker 「H2 專案項目」 uses five statuses — **未開始 / 進�
 | `ENDS_SOON` | 狀態 is LIVE (進行中 · 未開始) AND `結束` ∈ [today, today+14d] | P0/P1 → deadline strip of the brief; P2 → status table only | `結束` date, days left, owner |
 | `OVERDUE` | (狀態 = 進行中 AND `結束` < today) OR (狀態 = 未開始 AND `開始` < today) | all priorities; P0/P1 → status table + owner rollup; P2 → status table only | which date, days late (e.g. 1.03 SEO: 開始 07-01, still 未開始) |
 | `UNDATED` | Priority ∈ {P0, P1} AND 狀態 is LIVE AND (`開始` or `結束` undated) | P0/P1 only (P2/P3 undated is normal — status table only, no ask) | which cell(s); age = days since first observed undated |
-| `STALLED` | **Needs a Ledger snapshot ≥14 days old** — the first is W40 (2026-10-02), usable from 2026-10-16; until then, or when it cannot be read, emit `STALLED: n/a` and say why. Row 狀態 = 進行中, Priority ∈ {P0, P1}, AND all of: (a) no change in 狀態/開始/結束/負責人/備註 vs a snapshot ≥14 days old; (b) no mention in the newest two [3.1] blocks — match tracker `#` (e.g. `4.01`) or ≥2 keyword tokens of `項目`, searching the owner's function section first; (c) no activity in the row's mapped SOT within 14 days (CRM deal/task touched, heal-list row changed, course-tracker row changed, article published). Rows with **no** mapped SOT satisfy (c) by silence but the flag is downgraded to `STALLED?` (low confidence). | P0/P1 only | last tracker change date, last [3.1] mention (block date), last SOT activity |
+| `STALLED` | **Needs a Ledger snapshot of this period ≥14 days old**; until the period has one, or when it cannot be read, emit `STALLED: n/a` and say why. Row 狀態 = 進行中, Priority ∈ {P0, P1}, AND all of: (a) no change in 狀態/開始/結束/負責人/備註 vs a snapshot ≥14 days old; (b) no mention in the newest two [3.1] blocks — match tracker `#` (e.g. `4.01`) or ≥2 keyword tokens of `項目`, searching the owner's function section first; (c) no activity in the row's mapped SOT within 14 days (CRM deal/task touched, heal-list row changed, course-tracker row changed, article published). Rows with **no** mapped SOT satisfy (c) by silence but the flag is downgraded to `STALLED?` (low confidence). | P0/P1 only | last tracker change date, last [3.1] mention (block date), last SOT activity |
 | `PROPOSE_DONE` | 狀態 = 進行中 AND (備註 or newest [3.1] block says the WHOLE item is shipped / 上線 / 完成 / 已交付 / done — 「已上線」 or a segment that opens with it (「完成 2026-09-21」); a step or a plan is not (「快完成」, 「WBS 10/12 完成」, 「上線 11/20」, and 「銷售頁已上線」, 「銷售頁：完成」 or 「銷售頁：已上線」 on a course: before 已, or before the ： that 已 or a done-word follows with nothing but a date between (after ｜ a done-word starts a new statement: 「…｜完成 2026-09-21」), the note names nothing, says all of it in whole-item words (全部, 整個專案, 狀態), or names the item, an alias in its parentheses, or at least half of its name, with such words or without (「線上課 全部」); `derive_state.done_match`, which also gives the clause it quotes), or the mapped SOT is terminal — course tracker 完成, heal-list 已完成, deal won) | all | the quote + source + date; brief routes it to the Friday approval cycle (already in last Friday's `Proposals` → its 決定 / 結果; not yet → "goes to Friday's propose"). While `apply` runs in shadow (`結果` = would-apply) the owner still sets 完成 by hand |
 | `DONE` | 狀態 = 完成 (terminal). Drops out of owner load and every deadline/date flag; appears in `summary.done` | all | the 完成 value + the row's `結束` (a future `結束` on a 完成 row is normal — it was the plan, not a deadline) |
 | `PAUSED` | 狀態 = 暫停. No schedule flags, but **always cross-check the newest [3.1] block**: a row marked 暫停 that is visibly running is an SOR divergence and belongs in the brief | all | the 暫停 value + any weekly-log evidence of activity |

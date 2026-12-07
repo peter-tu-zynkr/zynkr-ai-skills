@@ -3,16 +3,17 @@ name: zynkr-gm
 sheetId: "0.02"
 description: >-
   The GM operating-rhythm skill for a small company run from Google Docs/Sheets. Reads the
-  source-of-record chain in precedence order (strategy alignment → H2 project tracker → Weekly
-  Ledger and ops weekly log → OKR & KPI tracker → function sheets), derives per-item state, and
+  source-of-record chain in precedence order (strategy alignment → the period's project tracker →
+  Weekly Ledger and ops weekly log → OKR & KPI tracker → function sheets), derives per-item state, and
   delivers one fixed-shape WEEKLY GM BRIEF — runway first, the ≤3 decisions only the GM can
   close, two clocks, P0/P1 by LOB, owners, KPI asks, decisions register, machine health — as a
   Gmail draft, or sent by the Monday cloud routine. It also checks its own knowledge once a week
   (`learn`, report-only): the config's pointers, the blocks it pins and the routine's prompt,
   against the live sources. Trigger EAGERLY on any company-level (not
   one project's) week/month focus, progress roll-up or KPI-variance ask: "/zynkr-gm", "GM 週報",
-  "這週重點", "本週 focus", "本月重點", "哪些 P0 delay 了", "KPI 有沒有 off target", "H2 進度盤點",
-  "幫我盤一下 H2 專案", "what should I focus on this week", "GM brief", and on "/zynkr-gm learn",
+  "這週重點", "本週 focus", "本月重點", "哪些 P0 delay 了", "KPI 有沒有 off target", "H1 進度盤點",
+  "H2 進度盤點", "幫我盤一下 H1 專案", "幫我盤一下 H2 專案", "what should I focus on this week",
+  "GM brief", and on "/zynkr-gm learn",
   "GM knowledge check", "GM 知識檢查", "GM 的知識有沒有過期". BOUNDARY: one project's
   status mail → /project-status-update; the team tracker block, nudges and snapshots →
   /planning-tracker-sync; the team's weekly loop and Friday approvals → /zynkr-ops-weekly; deal
@@ -41,7 +42,7 @@ npx skills add https://github.com/peter-tu-zynkr/zynkr-ai-skills --skill zynkr-g
 
 `zynkr-gm` is the general manager's Monday. It reads the company's source-of-record chain in
 the order the knowledge directory says wins (strategy alignment → project tracker → weekly ops
-log → OKR/KPI sheet → per-function progress sheets), works out which H2 items are moving,
+log → OKR/KPI sheet → per-function progress sheets), works out which of the period's items are moving,
 stuck, undated or about to expire, and turns that into one fixed-shape brief whose first line
 is always runway and whose second block is always the ≤3 things only the GM can unblock. It
 exists to replace a ~40-tool-call manual read pass, and to be the instrument for "we have no
@@ -64,7 +65,7 @@ it — do not guess IDs and do not proceed with placeholders.
 |---|---|
 | `google_account` | account for all `google-workspace` MCP calls |
 | `recipients[]` | who receives the brief (default: the GM only) |
-| `sources.main_tracker` | H2 project tracker sheet + tab — **the status source of record** |
+| `sources.main_tracker` | the period's project tracker sheet + tab — **the status source of record** |
 | `sources.ops_weekly` | the ops lead's weekly log doc (newest week on top) — read-only |
 | `sources.ledger` | the Weekly Ledger: zynkr-ops-weekly's machine-owned record of each week (tracker snapshots, posts, decisions, approvals) — read-only |
 | `sources.sales_pulse` | the weekly sales pulse mail (`subject_prefix`) and its page (`page_url`): evidence for block 04's sales lines, never status (§3.1c) |
@@ -72,15 +73,30 @@ it — do not guess IDs and do not proceed with placeholders.
 | `sources.ops_heal_tracker` | ops gap-heal action sheet (tabs `fixes`, `decisions`) |
 | `sources.course_tracker` | flagship course project tracker (milestone dates only) |
 | `sources.finance_ledger` | **the books** — runway · burn · cash-basis revenue. Read-only |
-| `sources.vms_v2` · `sources.integrated_refresh` | strategy docs — read the authoritative TOP section only |
-| `sources.plan_docs.<lob>` · `sources.eae_readme` | per-function H2 plan docs — Refresh block only, on change |
+| `sources.vms_v2` · `sources.integrated_refresh` | strategy docs — read only the section the config pins for each (`period.blocks`) |
+| `sources.plan_docs.<key>` · `sources.eae_readme` | one plan doc per LOB for the period, any set of keys — only the block `period.blocks.plan_docs` names, on change |
 | `sources.knowledge_directory` · `sources.org_taxonomy` | governance docs (SOR precedence table, DRIs) |
 | `sources.livestream_notes_folder` | health-check only: date of the newest weekly note |
 | `sources.move_log` | the GM's own log Sheet. Its `Check log` tab holds one row per weekly knowledge check, the only thing `learn` writes |
-| `sources.core_folder` · `sources.h2_planning_folder` · `sources.onboarding_master` | read by the knowledge check only: two folder listings, and the master doc's closed-paths block |
-| `constraints.*` | runway floor (months), books-stale days, burn cap, **burn window**, Q3/H2 end dates |
+| `sources.core_folder` · `sources.planning_folder` · `sources.onboarding_master` | read by the knowledge check only: two folder listings, and the master doc's closed-paths block |
+| `period.*` | **the period the brief reports on**, a half-year of two quarters: `id` (the Weekly Ledger's cycle id) · `name` · `end` · `quarters` (each one's `name`, `end` and KPI `target_column`) · `blocks` (the heading each strategy doc pins) · five free texts (`facts`, `guardrails`, `open_decisions`, `paused`, `evidence`) |
+| `constraints.*` | runway floor (months), books-stale days, burn cap, **burn window** |
 | `routine.*` | trigger id, cron, connectors, model, subject prefix — for `render_routine_prompt.py` |
 | `knowledge_check.*` | the weekly knowledge check: `epoch_week` (fixes each week's log row), `due`, `model` |
+
+**The period is the config's.** No rule in this skill names a half, a quarter or a tracker item:
+each one reads them from `period.*`. A new period is therefore a config edit and a re-render of the
+routine's prompt, not a skill change (`references/config.README.md` → *Switching to a new period*).
+
+Three reference files also keep notes on one period's own files and items: `source-map.md`,
+`kpi-map.md` and `lob-skills-seed.md`. Each keeps them inside a block marked
+`<!-- period:start <id> -->` … `<!-- period:end -->`. Use a marked block only when its `<id>` is the
+config's `period.id`. When it is not, skip the block, work from the config and the rules alone, and
+say once in block 08: `period notes: <file> describes <id>, not <period.id>`.
+
+**A source the period does not have** is set to the word `none`: a source's `id`, or a
+`period.blocks` value. Skip every read and every rule that needs it, and list it once in block 08
+as `not set for this period`. Never use `none` as an id.
 
 ---
 
@@ -103,7 +119,7 @@ it — do not guess IDs and do not proceed with placeholders.
 | `/zynkr-gm` (no arg) | Monday → `week`; 1st of month → `month` (P2, not yet built) then `week`; otherwise ask which | — |
 | `/zynkr-gm week` | full read pass → weekly brief → Gmail **draft** | interactive |
 | `/zynkr-gm week send` | same, but **sends** to `recipients` (idempotent per ISO week) | scheduled / explicit |
-| `/zynkr-gm progress [LOB]` | Steps 1–4 only, printed in chat; optional LOB filter (`1.0` … `8.0`) | on demand |
+| `/zynkr-gm progress [LOB]` | Steps 1–4 only, printed in chat; optional LOB filter (a 主類別 number, written `<n>.0` as the tracker writes it) | on demand |
 | Monday cloud routine | `week send` rendered as a self-contained prompt for the claude.ai routine (Drive + Gmail connectors) | Mon 10:00 Taipei |
 | `/zynkr-gm learn` | show the latest knowledge-check report, go through its findings with the owner, record what is accepted (see *`learn`* below) | on demand |
 | Weekly knowledge check | `scripts/run_knowledge_check.sh` on the owner's Mac: a report-only check of the config, the pinned blocks and the routine prompt against the live sources | Fri 16:00 Taipei |
@@ -120,8 +136,12 @@ is the brief's key (e.g. `2026-W34`); the week window is Monday→Sunday. If the
 "as of" date, use that instead. Resolve the sub-command from the args table above.
 
 Compute the two clocks up front: **cash clock** (runway months, from Step 3.4) and
-**calendar clock** (days to `constraints.q3_end` and `constraints.h2_end`, plus any P0/P1
-whose 結束 falls within 30 days).
+**calendar clock** (from the config's `period`: days to the CURRENT QUARTER's end and to the
+period's end, as one figure when the two are the same date, plus any P0/P1 whose 結束 falls within
+30 days). The CURRENT QUARTER is the first of `period.quarters` whose `end` is today or later; its
+`target_column` is the one block 05 judges against. When both ends have passed, the period is over:
+say so in blocks 02 and 08, count no days to it, and judge block 05 against the second quarter's
+column.
 
 ## Step 2 — Load config and check idempotency
 
@@ -183,7 +203,8 @@ not search for a week's rows, and do not compute the ranges by hand:
 
 1. `ledger_read.py plan --epoch <sources.ledger.epoch_week> --today <date>` → one `Weeks` range.
    Read it with `read_sheet_values` and save the result verbatim.
-2. `ledger_read.py weeks --epoch … --today … --ledger <id> <saved file>` → last week's beat health
+2. `ledger_read.py weeks --epoch … --today … --ledger <id> --cycle <period.id> --tracker
+   <sources.main_tracker.id> <saved file>` → last week's beat health
    (`snapshot` · `collect` · `minutes` · `propose` · `apply` from 2026-W45; `snapshot` · `rollup` ·
    `decisions` · `propose` · `apply` before: `ok`, or `never recorded`), the
    approval state (`confirmed` · `unconfirmed` · `no proposals recorded`), and every range to
@@ -204,6 +225,15 @@ also a block-01 candidate; `Proposals` → block 03's Next for `PROPOSE_DONE` ro
 (【待核准】 before 2026-W45); `Harvest` (`Reports` before 2026-W45) → block 04's "last heard from"
 and `卡關` lines.
 
+**A week of another period is history.** `--cycle` and `--tracker` name the period the brief
+reports on. A `Weeks` row stamped with another cycle, or another tracker file, gives no `prev`, no
+`stall` and no expected row count, and the output's `period` says so (`last_week`, `other_weeks`,
+`note`). Item numbers are reused between periods, so never match such a week's `Proposals`,
+`Decisions` or `Updates` rows to today's tracker rows by `#`: report their counts only. When last
+week is such a week, say once in block 08: `Ledger: <last week> is another period's (<what the
+output's note names: its cycle, another tracker file, or both>) — not compared with this period's
+tracker`.
+
 The Ledger is **evidence and history, never status**: the brief still reads the tracker live
 (§3.1), and a snapshot is only what CHANGED and STALLED compare against.
 
@@ -211,7 +241,7 @@ The cloud routine has no copy of the script. It reads the Ledger with `get_file_
 (`MAX_ALLOWED`): unquoted CSV, so it reads only each row's fields before the first free-text
 column, and one response capped near 80k characters (see `source-map.md` → *How to read a
 Sheet in the cloud*). The `Weeks` tab comes first and is always readable; `Snapshot` keeps its
-oldest weeks first and will outgrow the cap within about six weeks of 2026-10-02, after which the
+oldest weeks first and outgrows the cap after about six weeks of history; from then on the
 cloud brief reports CHANGED and STALLED as not measured and only a local run has them.
 
 **The team recap and the approval mail.** zynkr-ops-weekly also mails the team a Monday recap,
@@ -254,20 +284,32 @@ The pulse is evidence, never status: it changes no tracker row. Deal-level work 
 ### 3.2 What actually happened — the ops weekly log (every run)
 
 `mcp__google-workspace__get_doc_as_markdown` on `sources.ops_weekly.id` with
-`include_comments=false`. The result is large and lands in a file → run
-`python3 scripts/extract_newest_block.py <file> --blocks 2 --json`. Block 1 = the newest
-week; block 2 is only for stall detection. The block has a fixed skeleton (Team update ·
-Demand Marketing · Sales · Operation · Knowledge product · AI enablement ·
-Tech/People/Finance, each with `Metrics` bullets, mostly bare `#` placeholders). Pull: event
-list with registration counts, course milestone checklist, anything under `#Team update`.
+`include_comments=false`. The result is large and lands in a file. The read takes no tab: the file
+holds every tab of the Doc, each under a level-1 heading of its title. So also call
+`mcp__google-workspace__inspect_doc_structure` once on the same Doc for its tab titles, then run
+`python3 scripts/extract_newest_block.py <file> --blocks 2 --json --tab "<sources.ops_weekly.tab>"`
+with `--doc-tab "<title>"` once for every tab the Doc has. Only the blocks of the config's tab are
+kept, and the other titles say where that tab ends: a level-1 heading inside the tab looks the
+same as a tab's title, and ends neither the tab nor a block. If the titles cannot be read, pass
+`--tab` alone: the script then reads to the end of the file and says how many date blocks may be
+another tab's, and block 08 repeats it. Exit 1 means the tab cannot be found, or that a heading of
+the same name in another tab hides where it starts; the message says which. Say so in block 08 and
+treat nothing in the log as this week's evidence. Block 1 = the week with the latest date in that
+tab; block 2 is only for stall
+detection. If block 1 is dated more than 10 days before today, the newest weeks were not reached
+or not written: say so in block 08 and treat nothing in the log as this week's evidence. The block
+has a fixed skeleton, the sections the config lists in `sources.ops_weekly.sections`, each with
+`Metrics` bullets, mostly bare `#` placeholders. Pull what `sources.ops_weekly.pull` names.
 **Never write to this doc.**
 
 ### 3.3 Measures — OKR & KPI tracker (every run)
 
 `read_sheet_values` on `sources.okr_kpi_tracker.id`, tabs `okrs` and `kpi_dashboard`
-(the `Initiatives` tab is a stale mirror of the tracker — ignore it). Resolve columns by
-header text (`Tracker #`, `Q3 target`, `Q4 target`, `Actual`, and — if present — `As of`,
-`Source`). Use `scripts/kpi_locate.py` when you need a specific row.
+(the tab the config names as `tabs.initiatives_stale_mirror` is a stale mirror of the tracker —
+ignore it). Resolve columns by header text: `Tracker #`, `Actual`, the two quarter target columns
+the config names in `period.quarters` (`target_column`), and — if present — `As of`, `Source`.
+Use `scripts/kpi_locate.py` when you need a specific row, passing each target header as
+`--target-column`.
 
 ### 3.4 Function-specific progress sheets (every run)
 
@@ -317,12 +359,13 @@ laptop recap did not arrive, and the brief goes out anyway.
 ### 3.5 Strategy + plan docs (only on change)
 
 Use `mcp__google-workspace__search_drive_files` (or file metadata) to get `modifiedTime` for
-`sources.vms_v2`, `sources.integrated_refresh`, each `sources.plan_docs.<lob>` and
+`sources.vms_v2`, `sources.integrated_refresh`, each Doc under `sources.plan_docs` and
 `sources.eae_readme` (key on the **target** doc IDs, not folder shortcuts). Read a doc only if
 it changed within the last 7 days (P0; the P1 `doc-watch` tab replaces this with last-seen
-timestamps) — and then read **only** the authoritative section named in `source-map.md`
-(the TOP alignment / Refresh block). Otherwise the fixed facts in config (`constraints.*`)
-and `references/` are enough. Any change here goes into block 08 as "SOR doc changed".
+timestamps) — and then read **only** the section the config pins for that Doc in
+`period.blocks` (`source-map.md`). Otherwise the fixed facts in config (`period.facts`,
+`period.guardrails`, `constraints.*`) and `references/` are enough. Any change here goes into
+block 08 as "SOR doc changed".
 
 ### 3.6 Machine health + calendar (cheap)
 
@@ -346,8 +389,8 @@ states (ENDS_SOON · OVERDUE · UNDATED · CHANGED · PROPOSE_DONE) and a per-ow
 readable snapshot, run it without `--prev` and say in block 08 that CHANGED was not measured.
 Apply `references/derived-state-rules.md` for the judgement calls the script cannot make:
 DIRECTION_UNLABELLED (a P0 whose direction lacks 已定案/還在摸索), STALLED (against the `stall`
-snapshot, one at least 14 days old: the first is W40's, usable from 2026-10-16; before that, say
-why it is not available), and priority weighting (P0 UNDATED for >2 weeks → escalate into block
+snapshot, one of this period at least 14 days old; until the period has one, say why it is not
+available), and priority weighting (P0 UNDATED for >2 weeks → escalate into block
 01; P2 issues → status table only). A `PROPOSE_DONE` row is placed in the Friday cycle: already
 proposed, or going to Friday's propose (§3.1b, `lob-skills-seed.md` → *The tracker is getting one
 writer*). While that cycle runs in shadow the owner still sets the value by hand; say so.
@@ -370,7 +413,8 @@ Follow `references/brief-template.md` **exactly**, in order:
   options A/B (or the exact value and cell to fill) · the consequence of not deciding · the
   single action that closes it, hyperlinked to the cell · where it came from. This block is
   the test of whether the brief changes the week — see the template's D1–D5 before writing it.
-- **02 Two clocks** — cash clock + calendar clock (Q3/H2 end + P0/P1 ending ≤30d).
+- **02 Two clocks** — cash clock + calendar clock (the current quarter's end and the period's
+  end, from Step 1 + P0/P1 ending ≤30d).
 - **03 P0/P1 status by LOB** — state · evidence (tracker Δ / weekly-log mention / sheet
   activity) · next. Coarse on purpose: the Monday team recap already lists the changes, so link it
   when it has arrived. A `PROPOSE_DONE` row's Next is its place in the Friday cycle.
@@ -379,15 +423,18 @@ Follow `references/brief-template.md` **exactly**, in order:
   also the weekly-insights mail's owner line — §3.4b) · their `卡關` line, if any.
   Include a GM-load line (share of P0s held by the GM).
 - **05 KPI off-target + asks** — only rows with both a target and an Actual can be
-  off-target; rows without an Actual are listed as asks to their owner (batch, don't nag).
+  off-target, and the target is the CURRENT QUARTER's column (Step 1); rows without an Actual are
+  listed as asks to their owner (batch, don't nag). When `kpi-map.md` describes another period, no
+  row takes a class from it (the template's block 05).
 - **06 Decisions register** — open 決策 rows + last Thursday's Ledger `Decisions` (待決 first) +
-  strategy-doc open decisions + inferred ones,
+  the strategy-level open decisions the config lists (`period.open_decisions`) + inferred ones,
   each with label (已定案/還在摸索/未標), owner, decide-by (or "無期限"), status.
 - **07 Deliberately not this week** — named skips.
 - **08 Machine health** — routines that did/didn't fire (including each beat of last week's
   project cycle, from the Ledger's `Weeks` row), SOR docs that changed, sources the run could not
-  read, whether STALLED was computed, and the weekly-insights mail: its `laptop:` lines, or that
-  it did not arrive.
+  read, sources and blocks the config sets to `none`, period notes that describe another period,
+  whether STALLED was computed, and the weekly-insights mail: its `laptop:` lines, or that it did
+  not arrive.
 
 Rules while composing (the template states these in full as C1–C5 and D1–D5 — read them, they
 are the difference between a brief that gets acted on and one that gets skimmed):
@@ -437,8 +484,9 @@ say exactly that.
 
 ## `learn`: the weekly knowledge check
 
-This skill's knowledge sits in three places: the private config (ids, tab names, end dates), the
-reference files (the blocks and tabs they pin) and the Monday routine's rendered prompt. The
+This skill's knowledge sits in three places: the private config (ids, tab names, and the period:
+its dates and the headings it pins), the reference files (the tabs they name and the notes they
+keep for one period) and the Monday routine's rendered prompt. The
 sources keep moving: a tab is renamed, a new period's folder appears, a plan gets a newer block.
 `learn` compares the three with the live sources and reports every difference. **It is
 report-only: it changes no source, no skill file and no config.** The full reference, with every
@@ -466,9 +514,10 @@ block 08. No row means the check did not run, and the brief says so.
    (two to four minutes; it writes no row and sends no mail).
 2. Go through TO FIX first, then TO REVIEW. For each finding say what changed and what the fix
    is. A fix belongs to one of three places:
-   - the private config: propose the exact edit, and make it only on the owner's yes;
-   - a skill file (a pinned block, `kpi-map.md`, `lob-skills-seed.md`): a change to this skill in
-     the workbench, by the usual path;
+   - the private config (an id, a tab, a date, a pinned heading under `period.blocks`): propose
+     the exact edit, and make it only on the owner's yes;
+   - a skill file (a period block in `source-map.md`, `kpi-map.md` or `lob-skills-seed.md`): a
+     change to this skill in the workbench, by the usual path;
    - the source itself (a renamed tab, a status typo): the file's owner changes it. This skill
      never does.
 3. Record what the owner accepts as expected: `python3 scripts/knowledge_check.py accept <n> …`
@@ -491,21 +540,22 @@ connectors, model). Differences from a local run, by design:
 - Reads go through the **Google-Drive connector**. Docs: `read_file_content` (large docs may be
   truncated — the ops weekly log's newest week is at the top, so that is safe). **Sheets:
   `get_file_metadata` with `snippetVerbosity: MAX_ALLOWED`**, never `read_file_content`, which
-  samples about 22 rows of a wide tab and silently drops the rest (the Main Tracker ends at 2.08
-  that way). See `source-map.md` → *How to read a Sheet in the cloud*. The finance ledger IS readable here, so runway is computed
+  samples about 22 rows of a wide tab and silently drops the rest (a Main Tracker of 55 rows ends
+  less than halfway down that way). See `source-map.md` → *How to read a Sheet in the cloud*. The finance ledger IS readable here, so runway is computed
   on scheduled runs too. No CRM, no calendar → those lines are marked unavailable, never guessed.
 - Delivery is **send** via the Gmail connector (`send_message`); if refused → `create_draft`
   and the run report says so. Idempotent per ISO week via the sent-mail check.
 - Ask nothing; fail loud (a missing-data brief is worse than a visible failure); one message
   max.
-- When the skill changes, **re-render and update the routine** — the prompt is derived, not
-  hand-edited. That is the whole point of the template.
+- When the skill or the config changes, **re-render and update the routine** — the prompt is
+  derived, not hand-edited. That is the whole point of the template. A new period is such a
+  change: the config's `period` and its period-bound sources, then one re-render.
 
 ---
 
 ## Guardrails
 
-- Never edit the H2 tracker's status, dates or owners — owners push schedules.
+- Never edit the tracker's status, dates or owners — owners push schedules.
 - Never write to the onboarding master doc or any shared fact; propose to the GM instead.
 - Never write into another owner's doc (the ops weekly log is read-only for this skill), and
   never write the Weekly Ledger — it is machine-owned by zynkr-ops-weekly.
@@ -514,10 +564,11 @@ connectors, model). Differences from a local run, by design:
   never ask anyone to type what the cycle carries.
 - In the mailbox, read only the weekly-insights mail's GM block (§3.4b), the sales pulse's verdict
   and "Next step this week" lines (§3.1c), and sent-mail subjects: for idempotency, and to link
-  the team recap and the 【待核准】 approval thread (§3.1b). Never open those two mails' bodies.
+  the team recap and the 【週結】 approval thread (【待核准】 before 2026-W45; §3.1b). Never open
+  those two mails' bodies.
 - Every number cites source + as-of; HUMAN metrics are asked, not invented.
-- Precedence is enforced, not debated: strategy alignment section > body; Refresh block >
-  plan body; tracker > OKR sheet > plan docs. Deprecated paths in the knowledge directory
+- Precedence is enforced, not debated: the strategy section the config pins > body; the pinned
+  plan block > plan body; tracker > OKR sheet > plan docs. Deprecated paths in the knowledge directory
   stay deprecated.
 - Read caps: no whole-doc loads; plan docs only on change; target ≲100k tokens per run.
 - Unattended: draft-fallback, ask nothing, fail loud, idempotent per ISO week.
@@ -551,17 +602,23 @@ connectors, model). Differences from a local run, by design:
 
 - **Read-only.** No KPI cell writes. Week-over-week memory is borrowed from zynkr-ops-weekly's
   Ledger rather than kept here: CHANGED compares with its Friday snapshots, and STALLED needs one at
-  least 14 days old (from 2026-10-16). In the cloud the Ledger arrives as one capped, unquoted
-  snippet: once `Snapshot` outgrows it (about six weeks of history, mid-November 2026) the cloud
+  least 14 days old, both of the config's period only. In the cloud the Ledger arrives as one capped, unquoted
+  snippet: once `Snapshot` outgrows it (about six weeks of history) the cloud
   brief loses CHANGED, STALLED and the tabs after `Snapshot` (`Reports`, `Decisions`, `Proposals`)
   and says so; the local run keeps the full read. The lasting fix belongs in zynkr-ops-weekly (a
-  small current-week tab, or Snapshot newest-first) or in moving this routine to the laptop. P1 adds `kpi` writes; P2 adds `month` (+ Q3/H2 checkpoint scoring).
+  small current-week tab, or Snapshot newest-first) or in moving this routine to the laptop. P1 adds `kpi` writes; P2 adds `month` (+ quarter and period checkpoint scoring).
 - `learn` reports and never repairs. It sees names, shapes and dates: it cannot tell that a block's
   text is still true, only that the block is there and whether a watched one changed. It runs on
   the owner's Mac, so a Mac that is off all weekend skips a week (the Monday brief says so). The
   support knowledge base and Atlas knowledge are not part of it. Its fence is the guard hook: if
   the hooks did not load, the tools the owner's own Claude Code settings allow for every session
   would stay allowed (`references/knowledge-check.md` → *What the fence does not cover*).
+- **One period at a time, two quarters long.** The period's names, dates, pinned headings and
+  facts come from the config, so a new half needs no skill change. A period of another shape (not
+  two quarters), a tracker or KPI sheet with another column layout, or a Ledger with another layout
+  is a skill change. The period notes in `source-map.md`, `kpi-map.md` and `lob-skills-seed.md` are
+  rebuilt by a skill change once a new period's files exist; until then the brief runs from the
+  config, asks owners for KPI numbers, and says the notes describe another period.
 - The tracker's status vocabulary has no 延遲; overdue and undated are inferred from
   dates that are often placeholders — the brief makes that visible rather than hiding it.
 - Cloud runs cannot see CRM/calendar; those lines say so.

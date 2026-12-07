@@ -1,0 +1,29 @@
+{
+  "$note": "Read by `knowledge_check.py lint` (SKB-173; references/knowledge-check.md → No rule names a period). Outside a marked period block, a file a session reads as instructions holds no tracker item number and no department number, except the ones counted here. A count is exact and carries its reason. A new number belongs in a period block or in the config; raise a count only for an example of the format, a section number, or a number that only looks like a tracker number.",
+  "numbers": {
+    "SKILL.md": {
+      "count": 3,
+      "why": "The section number of step 3.0, one example of a category-header row, and the Doc code in the house-style block, which every skill carries as written."
+    },
+    "references/brief-template.md": {
+      "count": 6,
+      "why": "Worked examples of the brief's own format: one glossed item name, the three rows in D3's fill-in line, and the two mentions inside the card marked Wrong."
+    },
+    "references/derived-state-rules.md": {
+      "count": 3,
+      "why": "One incident on record (the W35 brief) and two examples inside the rules table, whose rows planning-tracker-sync copies as written."
+    },
+    "references/lob-skills-seed.md": {
+      "count": 3,
+      "why": "Three skills' marketplace ids (sheetId) in the notes on who owns which weekly. They are not tracker numbers."
+    },
+    "references/routine-prompt.tmpl": {
+      "count": 7,
+      "why": "Examples of the format in the Monday prompt: a category-header row, the LOB key note, one tracker key, the three rows in D3's fill-in line, and the row a sampled read once ended at. They render as in 1.22.0, so the prompt moved in the ten approved places only."
+    },
+    "scripts/com.zynkr.gm-knowledge-check.plist.tmpl": {
+      "count": 3,
+      "why": "The XML and plist format version in the file's first three lines. Not a tracker number."
+    }
+  }
+}

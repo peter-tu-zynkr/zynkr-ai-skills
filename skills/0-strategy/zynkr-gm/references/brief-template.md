@@ -28,15 +28,16 @@ makes the row harder to find, not easier.
 
 | Write in English | Keep verbatim |
 |---|---|
-| Every sentence, clause, heading, label and explanation the brief itself authors | Tracker item names (`業務 On-board 步驟`), status values (`未開始` `進行中` `完成` `暫停` `放棄`), tab names (`H2 專案項目`, `待決事項`), doc titles (`[3.1] 營運每週彙報`), people's names as the tracker spells them, column headers (`結束`, `決議紀錄`) |
+| Every sentence, clause, heading, label and explanation the brief itself authors | Tracker item names (`業務 On-board 步驟`), status values (`未開始` `進行中` `完成` `暫停` `放棄`), tab names (`待決事項`, `修復清單`), doc titles (`[3.1] 營運每週彙報`), people's names as the tracker spells them, column headers (`結束`, `決議紀錄`) |
 
 Gloss a verbatim string the first time it appears, in parentheses, once:
 `4.05 陪跑課 (the 6-week cohort programme)`. Once glossed, use it bare.
 
 Derived-state words (`ENDS_SOON` `OVERDUE` `UNDATED` `PROPOSE_DONE` `DIRECTION_UNLABELLED`
-`STALLED`) and the shared operating vocabulary (`P0` `P1` `KPI` `LOB` `runway` `burn` `SOR`
-`Q3` `H2`) stay as they are — they are the house language, defined in
-`derived-state-rules.md`, and translating them loses the tie to the tracker.
+`STALLED`) and the shared operating vocabulary (`P0` `P1` `KPI` `LOB` `runway` `burn` `SOR`, and
+the period's own names as the config gives them: `period.name` and its two quarters' names) stay
+as they are — they are the house language, defined in `derived-state-rules.md`, and translating
+them loses the tie to the tracker.
 
 **Subject:** `<subject_prefix><YYYY-MM-DD> (W<ww>) — <one-line focus>`
 The focus clause is plain English, ≤10 words, and names the thing at stake — not its code.
@@ -175,7 +176,7 @@ Right:
 > **1. Which price list governs the enterprise AI diagnostic?**
 > Options — **A:** the existing [B2B pricing sheet](url) governs, and the diagnostic is priced
 > off it · **B:** the diagnostic gets its own rate, written back into that sheet.
-> If you don't — the next enterprise deal has no quotable price, and Q3 ends in 30 days.
+> If you don't — the next enterprise deal has no quotable price, and the quarter ends in 30 days.
 > Close it — type A or B and today's date in [待決事項 row 1, 決議紀錄](url#gid=…&range=F2), and
 > set 狀態 to 已定案.
 > Where this came from — decision #1, due Aug 28, now 3 days overdue. Same row also holds 3
@@ -185,14 +186,17 @@ Right:
 
 - **Cash clock** — from block 00: at this burn, the floor is reached on `<date>`. If runway is
   unmeasured, say `Stopped — no figure to run.` and nothing else.
-- **Calendar clock** — days to Q3 end · days to H2 end · every P0/P1 with 結束 ≤30 days
+- **Calendar clock** — days to the CURRENT QUARTER's end and to the period's end, naming both
+  dates, as one figure when they are the same date. Both come from the config's `period`
+  (SKILL.md Step 1). When the period is over, write `<period.name> ended <period.end> — the
+  config still names it` instead, and count no days. Then every P0/P1 with 結束 ≤30 days
   (id · item · owner · date).
 
 One clause each (C3). A milestone that needs a paragraph belongs in 03.
 
 ## 03 · P0 / P1 status by LOB
 
-One table per LOB in tracker order (1.0 → 8.0). Columns: `#` · Item · Owner · Status · Derived ·
+One table per LOB, in tracker order. Columns: `#` · Item · Owner · Status · Derived ·
 Evidence · Next. Derived states use the words in `derived-state-rules.md`. Evidence is one clause
 naming where you saw it, **linked** to that row or section. Every P0 appears exactly once. P2
 items appear only if OVERDUE. Cells hold a state, a date or a pointer — this block is a scan
@@ -230,6 +234,15 @@ Two lists from the KPI dashboard:
    `kpi-map.md`) · how it would be filled. Batch by owner; do not repeat an ask sent last week
    unless it is P0-linked.
 
+The current quarter's target is the column the config names for it (`period.quarters`,
+`target_column`; SKILL.md Step 1).
+
+**When the KPI map is another period's.** `kpi-map.md` keeps its table in a block stamped with one
+period. While that stamp is not the config's `period.id`, use no row of it: print each missing
+row's class as `—`, write `ask the owner` for how it would be filled, and add one line to block 08:
+`period notes: kpi-map.md describes <stamp>, not <period.id>`. The runway line (block 00) does not
+depend on the map.
+
 Cloud runs: CRM/accounting-backed metrics are marked `(not readable on a scheduled run)`. For the
 CRM-backed sales metrics, follow it with `pulse for <week>: N of 7 met`, linked to the pulse page,
 when a sales pulse mail was found.
@@ -239,8 +252,8 @@ when a sales pulse mail was found.
 Table: id · Item · Label (`已定案` / `還在摸索` / unlabelled) · Decider · decide-by (or "no
 deadline") · Status · Source (linked). Sources: the ops heal sheet's decisions tab; last
 Thursday's meeting as the Ledger's `Decisions` tab records it (`待決` rows — a decision missing its
-owner or date — first, then `決議`); open decisions named in the strategy docs' authoritative
-sections; DIRECTION_UNLABELLED P0s; and the Friday approval when the Ledger shows it unconfirmed
+owner or date — first, then `決議`); the strategy-level open decisions the config lists
+(`period.open_decisions`); DIRECTION_UNLABELLED P0s; and the Friday approval when the Ledger shows it unconfirmed
 (`Weeks` O = ok, Q empty). Overdue or undated rows are carried every week until closed.
 
 The three promoted into block 01 appear here too, marked `→ see 01`, so the register stays whole.
@@ -258,7 +271,13 @@ The three promoted into block 01 appear here too, marked `→ see 01`, so the re
   `rollup` · `decisions` · `propose` · `apply`) and each that did not.
   An empty cell means the beat never recorded the week, which is not the same as "nothing to
   record" (`ok` over an empty block).
-- STALLED: computed, or why not (no Ledger snapshot 14+ days old yet; snapshot not readable).
+- STALLED: computed, or why not (no Ledger snapshot of this period 14+ days old yet; snapshot not
+  readable).
+- The period: a source or a block the config sets to `none`, once, as `not set for this period`;
+  a notes file that describes another period, once, as `period notes: <file> describes <stamp>,
+  not <period.id>`; a Ledger week of another period, as `Ledger: <week> belongs to <its cycle> —
+  not compared with this period's tracker`; and, when the period's end has passed, that it is
+  over.
 - The knowledge check, from last week's row in the `Check log` tab of `sources.move_log`: its result
   (`clean` · `drift` · `unverified`), the counts and when it ran. Not `clean` → name the
   `[GM Knowledge Check] <week>` mail, where the list is. No row → "The knowledge check did not run
@@ -273,7 +292,7 @@ The three promoted into block 01 appear here too, marked `→ see 01`, so the re
 
 ## Chat rendering
 
-Same blocks as Markdown H2 headings `## 00 · Runway` … `## 08 · Machine health`. Tables as
+Same blocks as Markdown level-2 headings `## 00 · Runway` … `## 08 · Machine health`. Tables as
 Markdown tables, links as `[text](url)`. Keep 03 compact (one table per LOB, no prose).
 
 ## HTML email skeleton (all CSS inline — Gmail strips `<style>`)

@@ -1,8 +1,27 @@
 # KPI map — `KPI Dashboard` tab of `sources.okr_kpi_tracker`
 
-19 metric rows (rebased 2026-08-06 to the Main Tracker; `Actual` empty for every row at seed time). Some rows carry a combined Tracker # (e.g. `1.01/1.02/1.10/1.11`); the runway/burn row has no `#`. **Never address rows by position** — `scripts/kpi_locate.py` reads the whole tab, resolves the `Actual` / `As of` / `Source` columns by header text and matches rows by Tracker # (normalised) with metric-name fallback. Owners are not listed here: read them from the tracker's `負責人` column each run, and resolve emails via `people{}` in the private config.
+Some rows carry a combined Tracker # (several item numbers in one cell, joined by `/` or `·`), and a row can have no `#` at all (the runway and burn rows). **Never address rows by position** — `scripts/kpi_locate.py` reads the whole tab, finds the header row under any title or note above the table, resolves the `Actual` / `As of` / `Source` columns by header text and matches rows by Tracker # (normalised) with metric-name fallback. The two quarter target columns are the headers the config names in `period.quarters`, as `target_column`: pass each to the script as `--target-column`. Owners are not listed here: read them from the tracker's `負責人` column each run, and resolve emails via `people{}` in the private config.
 
 Class: **AUTO** = the skill can compute it from a system of record · **SEMI** = partly readable, human confirms/attributes · **HUMAN** = no machine source; the skill asks, never invents.
+
+A row with no `#` is written in the map by its metric's name alone, as the dashboard begins it: no unit, no basis, no floor. On the sheet the owner may write such a note in brackets after the name and change it at any time. The weekly knowledge check still knows the row, because the dashboard's metric is the mapped name and then bracketed notes alone (`knowledge-check.md` → `KPI_UNMAPPED`). A row that goes on in plain words, after the name or after a note, is another metric.
+
+## The map is one period's
+
+The table below maps one period's dashboard rows, by tracker number. It sits in a marked block,
+stamped with the period it was built for. **Use it only while that stamp is the config's
+`period.id`.** Tracker numbers are reused between periods, so a row of another period's map would be
+matched to another item. When the stamp differs:
+
+- use no row of the table: no class, no fetch sketch, no "permanently HUMAN" list;
+- in block 05, list every dashboard row with no `Actual` as an ask to its owner, with class `—`
+  (`brief-template.md`, block 05);
+- say once in block 08: `period notes: kpi-map.md describes <stamp>, not <period.id>`.
+
+The runway rule and the write rule below are not part of the map. They hold in any period.
+
+<!-- period:start 2026H2 -->
+18 metric rows (rebased 2026-08-06 to the Main Tracker; `Actual` empty for every row at seed time). One row carries the combined Tracker # `1.01/1.02/1.10/1.11`. The runway rule below is constraint C1 and objective O5 of this period's plan.
 
 | Tracker # | Metric | Class | Actual comes from | Fetch LOCALLY (tool + sketch) | Cloud routine? |
 |---|---|---|---|---|---|
@@ -22,18 +41,19 @@ Class: **AUTO** = the skill can compute it from a system of record · **SEMI** =
 | 6.02 | 內部導入 Zynkr adoption | AUTO | Zynkr Supabase `crm_*` activity + AI usage metering | `execute_sql`: distinct active internal users / AI calls last 7d & 28d from the platform's usage tables | no → unfilled · ask owner |
 | 6.03 | 分潤系統 build | SEMI | platform repo CHANGELOG / GitHub | `gh` on the platform repo: commits / spec IDs touching 分潤 | no (no gh) → unfilled · ask owner |
 | 7.01 | 公司 KPI 制度 | HUMAN | the metric-set design itself — the `Ops Metrics v0` tab | `read_sheet_values` on that tab; Q3「designed」closed 2026-09-07 (tracker 7.01 → 完成) | Q3 filled; Q4「operating」(≥90% of weeks the review actually ran) unfilled · ask owner |
-| — | Net monthly burn (NT$/mo) | **AUTO** | `sources.finance_ledger` (Zynkr Finance Ledger) tab `Monthly Summary` | `read_sheet_values` on `Monthly Summary!A1:H30`; the `net` column (G) per month, averaged over `constraints.burn_window`; books-as-of = the last non-zero month row, cross-checked against `max(Transactions!B)` | **yes** — the Drive connector reads this Sheet |
+| — | Net monthly burn | **AUTO** | `sources.finance_ledger` (Zynkr Finance Ledger) tab `Monthly Summary` | `read_sheet_values` on `Monthly Summary!A1:H30`; the `net` column (G) per month, in NT$, averaged over `constraints.burn_window`; books-as-of = the last non-zero month row, cross-checked against `max(Transactions!B)` | **yes** — the Drive connector reads this Sheet |
 | — | Runway (months) | **AUTO** | same ledger, tab `Monthly Summary` | cash ÷ the burn above, where cash = the cumulative `total` column (H) at the last closed month. ⚠ **Cash is that cumulative figure, never a bank balance** — money the company still owes back can sit in the bank balance, and it is a payable, not spendable cash | **yes** |
 
 Permanently HUMAN (no MCP exists): 1.08 · 1.09 · 3.01 · 3.02 · 7.01. Say so in the brief instead of re-asking weekly; batch HUMAN asks monthly.
 
 ⚠ The Tracker # for 公司 KPI 制度 is **7.01** (7.0 People & Talent / 7.1 目標與績效), never 6.01 — 6.01 is 課程平台 (暫停, 繼續和合作平台配合). The `KPI Dashboard` tab has always carried 7.01; this file and the `Ops Metrics v0` header row said 6.01 until 2026-09-07. `kpi_locate.py` matches rows by normalised Tracker #, so a wrong id misses silently rather than erroring.
+<!-- period:end -->
 
-## Runway rule (C1 · O5)
+## Runway rule
 
 - The **first line of every brief** is the runway line: `Runway ≈ N.N mo · burn NT$X/mo (cap NT$C) · books as of YYYY-MM-DD (source)`, where C is `constraints.burn_cap_ntd_per_month` from the private config.
 - **RED** when runway < `constraints.runway_floor_months` (the guardrail floor, set in the private config) **or** books-as-of is older than `constraints.books_stale_days` **or** the value cannot be fetched (unattended cloud runs: print `RED · unfilled — books not readable in this environment`). RED is never silent.
-- Two clocks under the runway line: cash clock (months) and calendar clock (days to Q3 close 09-30 / H2 close 12-31).
+- Two clocks under the runway line: cash clock (months) and calendar clock (days to the current quarter's end and to the period's end, both from the config's `period`).
 
 ### How to compute it (wired 2026-09-13)
 
@@ -71,7 +91,7 @@ spilled array results and a write turns the row into `#REF!`.
 
 ## Write rule (P1 — local runs only)
 
-1. Read the whole `KPI Dashboard` tab; `scripts/kpi_locate.py` returns `{tracker_no, row_index, actual_col, asof_col, source_col}` per row. Missing `As of` / `Source` columns → do **not** add columns (schema change to a canonical sheet needs a decision); write `Actual` only and put as-of + source in the brief.
+1. Read the whole `KPI Dashboard` tab; `scripts/kpi_locate.py` returns, per row, its index and the A1 cells of `Actual`, `As of`, `Source` and `Notes` (`actual_a1`, `asof_a1`, `source_a1`, `notes_a1`), plus each target column asked for (`targets`). Missing `As of` / `Source` columns come back null → do **not** add columns (schema change to a canonical sheet needs a decision); write `Actual` only and put as-of + source in the brief.
 2. Write single A1 cells with `modify_sheet_values` for AUTO and SEMI rows only: `Actual` = value, `As of` = `YYYY-MM-DD`, `Source` = tool/table.
 3. Re-read the written cells and compare; mismatch → fail loud, do not retry blindly.
 4. HUMAN rows: never write; list under "KPI asks" with owner. Never invent a value, never copy a target into `Actual`.
