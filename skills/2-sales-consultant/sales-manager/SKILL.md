@@ -5,7 +5,7 @@ description: >-
   The conductor of the Zynkr sales family — it decides which sales skill a given
   input needs, chains them when a job takes more than one, and reads the CRM
   across deals to say which ones need attention now. It owns the deal lifecycle;
-  the seven skills under it each own one step. Three modes: ROUTE (one input →
+  the eight skills under it each own one step. Three modes: ROUTE (one input →
   the right child skill), SEQUENCE (a job that needs two or more, e.g. triage a
   whole event survey with sales-client-sourcing then run sales-outbound on each
   Hot Lead row), and REVIEW (deal-level pipeline sweep — what is stalled, what
@@ -31,7 +31,7 @@ process: "Classify into ROUTE / SEQUENCE / REVIEW → delegate to the child skil
 output: "Whatever the delegated children produced (CRM records · Gmail drafts · enriched sheet), plus for REVIEW a deal-level attention list and one confirmed batch of CRM writes."
 synergy: []
 type: agent
-skills: ["sales-client-sourcing", "sales-specialist", "sales-outbound", "sales-follow-up", "sales-research", "sales-discovery-prep", "sales-proposal-writer"]
+skills: ["sales-client-sourcing", "sales-specialist", "sales-outbound", "sales-follow-up", "sales-research", "sales-discovery-prep", "sales-proposal-writer", "sales-close"]
 reads: ["sales.crm-data-standards", "company.sales-pipeline-rules", "company.crm-tag-rules", "company.project-tracking-folder", "company.project-archive-folder"]
 house-style: bound
 
@@ -43,7 +43,7 @@ house-style: bound
 npx skills add https://github.com/peter-tu-zynkr/zynkr-ai-skills --skill sales-manager
 ```
 
-The sales family has seven good single-step skills and nobody holding them together.
+The sales family has eight good single-step skills and nobody holding them together.
 Each one takes one input shape and does one job well; none of them knows what happened
 before it, what should happen next, or that a deal has been sitting untouched for three
 weeks. `sales-manager` is that missing layer — the same relationship `/zynkr-slide` has
@@ -66,6 +66,7 @@ It does three things, and **delegates everything else**:
 | `sales-research` | 2.11 | A company → background brief written back to the CRM | contacts |
 | `sales-discovery-prep` | 2.17 | A deal with a discovery call booked → two hypotheses, a tailored question list with expected answers, an agenda-mail draft and a [會前準備] note | sends mail · moves the stage |
 | `sales-proposal-writer` | 2.47 | A deal + the client's asks → a priced 交付文件 proposal, and its revision rounds | the covering email (→ whoever picks up the outbound with the client; no skill drafts it) |
+| `sales-close` | 2.49 | A `lost` deal with no real reason → the owner's words classified into `loss_reason` + one `結案原因：` 細項 line; the monthly loss report | decides on its own which open deals to close (REVIEW does; it closes one only when told) · closes as `won` |
 
 **Delegate, never inline.** If you find yourself writing CRM SQL, parsing a card, or
 drafting an email body in this skill, stop — that belongs to a child. This skill's own
@@ -80,7 +81,7 @@ output is routing decisions, sequencing, the attention list, and the batch gate.
 - **`/project-client-status`, `/project-governance`** — the consulting portfolio and its
   hygiene sweep. Different pipeline, different objects.
 - **`/zynkr-skills`** — routes the whole skill ecosystem. This one routes *within* sales.
-- **The seven children** — each is still a first-class entry point. When Peter names a
+- **The eight children** — each is still a first-class entry point. When Peter names a
   skill, run that skill; don't insist on going through the conductor.
 
 ## Fixed facts (don't re-derive these)
@@ -139,9 +140,10 @@ Say which mode you picked in one sentence before acting.
 | A completed demo / discovery-call transcript on an existing deal | `/sales-follow-up` |
 | A company name, or a deal lacking background | `/sales-research` |
 | A deal with a discovery call booked and no [會前準備] note, or "prep my call with <company>" | `/sales-discovery-prep` |
-| A discovery conversation to run with the client — pain points, then vision — or, when the needs summary is asked for, the transcript, Doc or notes of one already held, to log on the deal | `/sales-discovery` (not one of the seven children: it is handed the conversation, and nothing here chains it). A transcript with no such ask is the `/sales-follow-up` row; when both are wanted, this one runs first |
+| A discovery conversation to run with the client — pain points, then vision — or, when the needs summary is asked for, the transcript, Doc or notes of one already held, to log on the deal | `/sales-discovery` (not one of the eight children: it is handed the conversation, and nothing here chains it). A transcript with no such ask is the `/sales-follow-up` row; when both are wanted, this one runs first |
 | A WHOLE survey sheet of many people | `/sales-client-sourcing` |
 | A client's requirement list / ask sheet, or "write the proposal", or comments on an existing proposal | `/sales-proposal-writer` |
+| Why a deal was lost — 「流失原因」「補結案原因」「這筆要結案」 with the reason in hand, or the monthly 流失報表 | `/sales-close` |
 
 Invoke via the **Skill** tool and let the child drive. Report what it produced.
 
@@ -412,6 +414,16 @@ Rules:
   reason (price, a competitor, timing, a poor fit), that reason and their words replace the default.
 - On refusal, change nothing and keep the list — he may want it as a to-do instead.
 
+**After the batch: hand the default reasons to `/sales-close`.** A 序列結束未回 or 放掉 · stale close
+writes only the default `no_decision` line: the batch knows the deal went quiet, not why. Once the
+batch is applied and read back, collect every deal it moved to `lost` with one of those two default
+lines, and invoke `/sales-close` via the **Skill** tool with their deal ids. It runs its SCAN on
+just those deals: asks the owner for each reason, classifies it, and adds its own `結案原因：` line
+after yours on its own single confirmation; a deal another owner holds is only proposed there,
+as its own rules say. Your default line stays as written. Hand it nothing when
+the batch closed no such deal, or was declined. If the Skill call is refused or `/sales-close` is
+not installed, the report names `/sales-close` and lists those deal ids for the owner to run.
+
 ### 6 · Report
 
 State the mode, what each child produced (with record URLs), and — for REVIEW — the
@@ -419,8 +431,8 @@ State the mode, what each child produced (with record URLs), and — for REVIEW 
 came from (its week, or that none was found), the band lines, the bucket counts, the two tag-check
 counts with the `company.crm-tag-rules` version (or why they were skipped), the `qualified` deals
 without a 資格 line, the 疑似 stale deals and why each is only suspected, the 重複認領 rows, any deal
-moved to `lost` whose `get_deal` read-back lacks the `loss_reason` sent or the `結案原因：` line, and
-exactly what the confirmed batch changed. If the batch was declined,
+moved to `lost` whose `get_deal` read-back lacks the `loss_reason` sent or the `結案原因：` line, the
+deals handed to `/sales-close` (or why none were), and exactly what the confirmed batch changed. If the batch was declined,
 say so plainly and leave the list.
 
 ---
