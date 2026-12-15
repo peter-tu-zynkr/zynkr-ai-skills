@@ -154,9 +154,9 @@ Best regards,
 
 ### 建 Gmail 草稿
 
-照 `sequence-5touch.md` 步驟 5：`mcp__google-workspace__draft_gmail_message`，`body_format="html"`、`include_signature=true`。
+照 `sequence-5touch.md` 步驟 5：`mcp__google-workspace__draft_gmail_message`，`body_format="html"`、`include_signature=true`、`cc="<your-outbound-cc-email>"`。
 只有一封，主旨**不加** `【M/D 寄】`。建完 `search_gmail_messages(query="in:drafts to:<email>")` 確認剛好 1 封，
-再 `get_gmail_message_content` 看結尾有簽名卡，才算建好。寄出由認領人自己按。
+再 `get_gmail_message_content` 看結尾有簽名卡、副本是 `<your-outbound-cc-email>`，才算建好。寄出由認領人自己按。
 
 ## 步驟 4 · CRM：只建公司＋貼標籤
 

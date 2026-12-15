@@ -353,7 +353,7 @@ Best regards,
 **每封草稿都要帶著寄件人自己的 Gmail 簽名**（2026-10-19 起，`SKB-085`）。打開草稿看最底下有簽名卡才算建好。
 
 **首選：`mcp__google-workspace__draft_gmail_message`**，前提是它授權的是執行者自己的公司信箱
-（從工作資料夾根目錄啟動時通常有）。參數照 `SKILL.md` 步驟 6：`body_format="html"`、`include_signature=true`，
+（從工作資料夾根目錄啟動時通常有）。參數照 `SKILL.md` 步驟 6：`body_format="html"`、`include_signature=true`、`cc="<your-outbound-cc-email>"`（五封每一封都帶副本），
 正文先照純文字寫好再機械式轉 HTML（跳脫 `& < >`、換行變 `<br>`、包進 `<div dir="ltr">`）。
 純文字草稿會把 HTML 簽名壓扁成一行，或整個掉了。
 
@@ -369,11 +369,12 @@ Best regards,
 |---|---|
 | 撰寫按鈕 | `div.T-I.T-I-KE.L3` |
 | 收件者 | `input[aria-label="收件者"]` |
+| 副本 | 按收件者欄右側的「副本」打開副本欄，填 `<your-outbound-cc-email>`（選擇器還沒在 Playwright 上實跑過，第一次用請截圖確認） |
 | 主旨 | `input[name="subjectbox"]` |
 | 內文 | `div[aria-label="郵件內文"]` |
 | 儲存並關閉 | `[aria-label="儲存並關閉"]` |
 
-一封＝5 次呼叫（撰寫→收件者→主旨→內文→儲存並關閉）。內文用 `fill()` 直接灌整段含換行的中文沒問題。
+一封＝6 次呼叫（撰寫→收件者→副本→主旨→內文→儲存並關閉）。內文用 `fill()` 直接灌整段含換行的中文沒問題。
 
 ⚠️ **`fill()` 會把 Gmail 自動放進內文的簽名一起蓋掉。** 灌完內文、按「儲存並關閉」之前，
 用撰寫視窗工具列的「插入簽名」（筆的圖示）選自己的簽名，再看一眼內文最底下有簽名卡。

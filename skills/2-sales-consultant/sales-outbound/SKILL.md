@@ -30,7 +30,7 @@ input: "ONE person's interest signal carrying an email — a pasted DM/chat thre
 process: "Parse the signal → enrich from any profile link → pick-up gate (an open deal on the email stops the run) → claim the lead (company + contact, a runner-owned deal, note, task) → /sales-research brief → slots from the host's calendar → Gmail draft → report."
 output: "A CRM lead (company + contact + runner-owned deal + note + task) and a Gmail draft the runner signs, with three 台北時間 slots from the host's calendar; an open deal stops it."
 synergy: ["sales-research"]
-reads: ["gov-subsidy-mechanics", "sales.crm-data-standards", "company.outbound-touches-sheet", "company.contact-email", "company.line-url", "company.sales-pipeline-rules", "company.crm-tag-rules", "doc-style", "company.company-directory-sheet", "company.workflow-library-folder"]
+reads: ["gov-subsidy-mechanics", "sales.crm-data-standards", "company.outbound-touches-sheet", "company.contact-email", "company.line-url", "company.sales-pipeline-rules", "company.crm-tag-rules", "doc-style", "company.company-directory-sheet", "company.workflow-library-folder", "company.outbound-cc-email"]
 house-style: bound
 
 ---
@@ -105,6 +105,7 @@ new contact comes after those calls, as its own small step: a failed tag never u
 | `<your-outbound-touches-sheet-id>` | 步驟 0 名單（`AI名單` 分頁）· 步驟 6 接觸紀錄（`接觸紀錄` 分頁） | `company.outbound-touches-sheet` |
 | `<your-company-contact-email>` | 步驟 1 取時段的日曆——公司聯絡人的，不是執行者自己的 | `company.contact-email` |
 | `<your-line-url>` | 第 1 封結尾的 LINE 官方帳號 | `company.line-url` |
+| `<your-outbound-cc-email>` | 步驟 5 每一封草稿的副本（Mode A、B、C 都帶） | `company.outbound-cc-email` |
 
 `<your-google-workspace-account>` 與 `<your-sales-account>` 是執行者自己的帳號，不在 Atlas，用你自己的。
 
@@ -487,7 +488,14 @@ If the ask is not a meeting (send info, share a link), skip this step entirely.
 ### 6 · Draft the reply (Gmail draft — never send)
 
 Draft the outbound reply with
-`mcp__google-workspace__draft_gmail_message(user_google_email="<your-google-workspace-account>", to="<their email>", subject="…", body="<the mail as HTML>", body_format="html", include_signature=true)`.
+`mcp__google-workspace__draft_gmail_message(user_google_email="<your-google-workspace-account>", to="<their email>", subject="…", body="<the mail as HTML>", body_format="html", include_signature=true, cc="<your-outbound-cc-email>")`.
+
+**Every draft this skill makes carries `cc="<your-outbound-cc-email>"`**, in every mode (A, B and C) and on every
+mail of a sequence, so the company's shared inbox holds a copy of each outbound thread and sees the replies.
+`<your-outbound-cc-email>` is a company fact: read it from Atlas (`get_knowledge`, key `company.outbound-cc-email`, on the
+`zynkr-atlas` MCP server; the value is on its `value:` line). If Atlas cannot be reached or the key or its
+`value:` line is missing, stop before the first draft and ask; never guess an address. When `to` is that same
+address, leave `cc` out. Check it when you read the draft back: the draft's Cc line shows the address.
 
 **The draft must carry the sender's Gmail signature** — the card with logo, title, phone and
 links that the team's sent mail always ends with. The sender is the runner: the draft lands in
@@ -739,4 +747,4 @@ unchecked. Never re-implement either list inside this file.
 |---|---|---|
 | `<your-company-directory-sheet-id>` | 名單、步驟 1 認領 | `company.company-directory-sheet` |
 | `<your-workflow-library-folder-id>` | 步驟 3 信裡的工作流來源 | `company.workflow-library-folder` |
-| `<your-outbound-touches-sheet-id>` · `<your-company-contact-email>` | 步驟 5 接觸紀錄 · 步驟 3 信裡的時段 | 同 Mode B |
+| `<your-outbound-touches-sheet-id>` · `<your-company-contact-email>` · `<your-outbound-cc-email>` | 步驟 5 接觸紀錄 · 步驟 3 信裡的時段 · 草稿副本 | 同 Mode B |
