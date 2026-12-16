@@ -838,26 +838,170 @@ def missing_rows(body, rows):
             if not re.search(r"(?<![\d.])%s\s*#%s(?![\d.])" % (re.escape(n), re.escape(num)), body)]
 
 
-QUOTE_HEAD = re.compile(r"(wrote:|寫道[:：])\s*$")
+QUOTE_HEAD = re.compile(r"(wrote:|[寫写]道[:：])\s*$")
 QUOTE_START = re.compile(r"^(-{2,}\s*Original Message|(From|寄件者|Sent|寄件日期)[:：]\s)")
 # the first lines of an attribution Gmail wrapped before its 寫道： / wrote: line
 ATTRIB_PART = re.compile(r"^On\s|<[^<>\s@]+@[^<>\s]+>|\d{4}\s*年\s*\d{1,2}\s*月")
 
 
-def strip_quote(body):
-    """The new text of a reply: everything above the quoted message."""
-    lines = body.split("\n")
+# the "> " marks a quoted line opens with, at any depth
+QUOTE_MARK = re.compile(r"^(?:[ \t]*>)+[ \t]?")
+
+
+def unmarked(line):
+    return QUOTE_MARK.sub("", line).strip()
+
+
+def quote_bounds(lines):
+    """(j, k, kind): the reply's own lines are lines[:j]; the quoted message starts at lines[k]. kind is
+    "reply" under an attribution (On … wrote: · …寫道：), "header" under a header block (From: · 寄件者:
+    · -----Original Message) and None when nothing is quoted. SKB-180: a line that starts with ">" is
+    no quote of its own: Gmail sets every quoted line under its attribution, so a ">" line above one is
+    the owner's (Apple Mail sets its attribution inside the quote, "> On … wrote:", and is still found).
+    With no attribution at all, the first ">" line starts a "bare" quote, compared line by line with the
+    【週結】 alone. So does a ">" line above an attribution or header that is itself behind ">": that one
+    is a quoted message's own (the code review, round 2), and the reply's attribution is missing."""
+    first = None                                    # the first ">" line that is no attribution's
+
+    def found(j, k, kind, at):
+        """The quote that starts at the attribution or header on line `at`."""
+        if first is not None and first < j and QUOTE_MARK.match(lines[at]):
+            return first, first, "bare"
+        return j, k, kind
+
     for i, line in enumerate(lines):
-        s = line.strip()
+        s = unmarked(line)
         # Gmail wraps a long "On <date> <name> <address> wrote:" before "wrote:"
-        wrapped = s.startswith("On ") and i + 1 < len(lines) and QUOTE_HEAD.search(lines[i + 1].strip())
-        if wrapped or s.startswith(">") or QUOTE_HEAD.search(s) or QUOTE_START.match(s):
+        if s.startswith("On ") and i + 1 < len(lines) and QUOTE_HEAD.search(unmarked(lines[i + 1])):
+            return found(i, i + 2, "reply", i)
+        if QUOTE_HEAD.search(s):
             j = i
-            if not wrapped and QUOTE_HEAD.search(s):
-                while j > 0 and i - j < 3 and ATTRIB_PART.search(lines[j - 1].strip()):
-                    j -= 1
-            return "\n".join(lines[:j]).strip()
-    return body.strip()
+            while j > 0 and i - j < 3 and ATTRIB_PART.search(unmarked(lines[j - 1])):
+                j -= 1
+            return found(j, i + 1, "reply", i)
+        if QUOTE_START.match(s):
+            return found(i, len(lines), "header", i)
+        if first is None and QUOTE_MARK.match(line):
+            first = i
+    for i, line in enumerate(lines):
+        # no attribution found (a deleted one, a locale QUOTE_HEAD does not know): the ">" lines from the
+        # first one down are compared with the thread like a quote under an attribution, so the quoted
+        # mail is still set aside and a ">" line the owner typed is still read
+        if QUOTE_MARK.match(line):
+            return i, i, "bare"
+    return len(lines), len(lines), None
+
+
+def strip_quote(body):
+    """The new text of a reply above the quoted message."""
+    lines = body.split("\n")
+    return "\n".join(lines[:quote_bounds(lines)[0]]).strip()
+
+
+# SKB-180: the owner may answer inside the quote (under a row, or at the bottom), and the quote holds
+# the proposals and the example replies (「全部核准」…), so a line under the attribution counts only when
+# it is not the quoted message itself. Each line is compared with the messages above it in the thread
+# (the first is the 【週結】 apply has already proven to be the mail `check` rendered), with white space,
+# ">" marks and Gmail's bold stars and list marks taken out on both sides: the quote is the
+# longest run of lines that reads on, line after line with no gap, in one earlier message, and every
+# line after (or before) that run that does not continue it where the last one stopped is the owner's.
+# A line the owner typed between two quoted lines never continues the run, since the next quoted line
+# continues from the same place; text the owner deleted from the quote, or a client that quotes in
+# another shape, makes the rest the owner's, and the reply is then asked about, never read from the
+# quote. A header block (From: …, Outlook's shape) quotes without ">" marks and is still not read.
+SQUASH = re.compile(r"[\s*>•\-]+")
+ANCHOR_MIN = 6          # a line shorter than this (squashed) anchors only a whole short message: 2 · 中 · 退回2
+
+
+def squash(line):
+    return SQUASH.sub("", line)
+
+
+def squash_body(body):
+    return "".join(squash(x) for x in body.split("\n"))
+
+
+def quoted_lines(lines, refs):
+    """The indexes of `lines` that are a quoted earlier message, the squashed `refs`. Only a line with ">"
+    marks can be: a line the owner typed without them is the owner's wherever it stands."""
+    sq = [squash(x) for x in lines]
+    cand = [i for i, t in enumerate(sq) if t and QUOTE_MARK.match(lines[i])]
+
+    def forward(ci, r, at):
+        n = 0
+        while ci + n < len(cand) and refs[r].startswith(sq[cand[ci + n]], at):
+            at += len(sq[cand[ci + n]])
+            n += 1
+        return n, at
+
+    best = None                                     # (lines in the run, ci, r, at); ties: the newer message
+    for ci, i in enumerate(cand):
+        t = sq[i]
+        for r in range(len(refs) - 1, -1, -1):
+            if len(t) < ANCHOR_MIN:
+                # a short line anchors only a short message quoted whole (a teammate's "退回 2 吧"), never a
+                # place inside a longer one, where "退回2" or "2" turns up anywhere
+                n, end = forward(ci, r, 0) if refs[r].startswith(t) else (0, 0)
+                if n and end == len(refs[r]) and (best is None or n > best[0]):
+                    best = (n, ci, r, 0)
+                continue
+            at, seen = refs[r].find(t), 0
+            while at >= 0 and seen < 20:
+                n, _ = forward(ci, r, at)
+                if best is None or n > best[0]:
+                    best = (n, ci, r, at)
+                at, seen = refs[r].find(t, at + 1), seen + 1
+        if best and best[0] >= len(cand) - ci:
+            break
+    if best is None:
+        return set()
+    n, ci, r, start = best
+    _, end = forward(ci, r, start)
+    quote = set(cand[ci:ci + n])
+    for i in cand[ci + n:]:                         # after the run: what continues where it stopped
+        if refs[r].startswith(sq[i], end):
+            quote.add(i)
+            end += len(sq[i])
+    for i in reversed(cand[:ci]):                   # before it: what ends where it starts
+        if refs[r].endswith(sq[i], 0, start):
+            quote.add(i)
+            start -= len(sq[i])
+    return quote
+
+
+def reply_parts(body, earlier=(), ident=()):
+    """(top, inside, doubt) of a reply, each part cut at its signature: `top` the lines above the quote,
+    `inside` the lines under the attribution that are not the quoted message (`earlier` holds the bodies
+    of the messages above this one, oldest first), `doubt` the first ">" line that is no part of the
+    quote yet stands word for word in an earlier message (a trimmed quote, a quoted selection, a line
+    the owner retyped): whose words it is cannot be told, so the reply is asked about. `ident` is the
+    owner's address and display name."""
+    lines = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    j, k, kind = quote_bounds(lines)
+    top, inside, doubt = sig_cut(lines[:j], ident), [], None
+    if kind in ("reply", "bare"):
+        rest = lines[k:]
+        refs = [squash_body(b) for b in earlier]
+        # with no attribution nothing shows whom a ">" line quotes, so only the 【週結】 itself is set aside:
+        # a line a teammate also wrote is the owner's or a quote of theirs, and is asked about (round 2)
+        quote = quoted_lines(rest, refs if kind == "reply" else refs[:1])
+        # a quoted line with nothing left once squashed (">" alone, "> -- " from a quoted signature) is no one's words
+        inside = sig_cut([x for i, x in enumerate(rest)
+                          if i not in quote and (squash(x) or not QUOTE_MARK.match(x))], ident)
+        # a polite line ("> ok", "> 謝謝") is harmless read as the owner's and raises no doubt (the code review, round 2)
+        doubt = next((x for x in inside if QUOTE_MARK.match(x) and not polite(unmarked(x), ident)
+                      and any(squash(x) in r for r in refs)), None)
+        if kind == "reply" and not quote and doubt is None:
+            # an attribution, and nothing under it is any message above in the thread (a message the thread
+            # read does not hold): its ">" lines cannot be told from the owner's, so the reply is asked about
+            doubt = next((x for x in inside if QUOTE_MARK.match(x)), None)
+    return "\n".join(top).strip(), "\n".join(inside).strip(), doubt
+
+
+def reply_text(body, earlier=(), ident=()):
+    """The owner's own text of a reply: the top, then the lines inside or under the quote."""
+    top, inside, _ = reply_parts(body, earlier, ident)
+    return (top + "\n\n" + inside).strip()
 
 
 # ── the reply grammar ────────────────────────────────────────────────────────
@@ -870,7 +1014,7 @@ def strip_quote(body):
 # rejects may carry its reasons.
 # SKB-179: the same grammar in English, in any case and mixed with the Chinese: approve all · approved
 # all · all approved · approved (alone: the whole mail) · approve <numbers> · reject|decline <numbers>
-# · reject all · all rejected. Two runs may be joined by a comma, a full stop or "and" (approve all,
+# · reject all · all rejected · rejected (alone, SKB-180: every row, as strict as "approved"). Two runs may be joined by a comma, a full stop or "and" (approve all,
 # reject 2), and
 # numbers by "and" (approve 1 and 3). A bare "approve", like a bare 核准, names nothing and is asked
 # about. On 13 Dec (2026-W50) the owner's "Approve all" was no answer to this grammar.
@@ -887,8 +1031,9 @@ APPROVE_WORD = r"核准|approved?(?![a-z])"
 REJECT_WORD = r"退回|reject(?:ed)?(?![a-z])|declined?(?![a-z])"
 # one run: at most two joints before it (a comma, 、, &, a full stop or "and": "approve all, and reject
 # 2"), then the run in group 1; group 2 is set on 全部核准 and its English forms, group 3 on 全部退回 and
-# its, group 4 holds the keyword and group 5 the numbers, group 6 a bare "approved"
-SEG = re.compile(r"\s*(?:(?:[,、&.]|and(?![a-z]))\s*){0,2}((%s)|(%s)|(%s|%s)\s*(%s(?:%s%s)*)|(approved(?![a-z])))"
+# its, group 4 holds the keyword and group 5 the numbers, group 6 a bare "approved", group 7 a bare
+# "rejected" (SKB-180)
+SEG = re.compile(r"\s*(?:(?:[,、&.]|and(?![a-z]))\s*){0,2}((%s)|(%s)|(%s|%s)\s*(%s(?:%s%s)*)|(approved(?![a-z]))|(rejected(?![a-z])))"
                  % (ALL_OK, ALL_NO, APPROVE_WORD, REJECT_WORD, NUMS, NUM_SEP, NUMS), re.I)
 APPROVES = re.compile(r"核准|approved?$", re.I)
 POLITE = re.compile(r"^(?:謝謝|感謝|多謝|謝啦|謝囉|thanks|thank you|thx|ok|okay|好的|好|收到|了解|知道了|辛苦了|麻煩了"
@@ -924,19 +1069,50 @@ SIG_IMAGE = re.compile(r"^\s*\[image:", re.I)
 LINK = re.compile(r"<?(?:https?://|www\.)(?:[^\s<>?\u0080-\uffff]|\?(?=[^\s<>\u0080-\uffff]))+>?", re.I)
 
 
-def norm_reply(text):
-    """The reply's own lines, its digits made ASCII. They end at the signature: RFC 3676's "-- " line,
-    or the first `[image:` line when no 核准 or 退回 comes after it (an image the owner set between
-    two instructions cuts nothing, so the reply is asked about, never half read)."""
-    lines = text.replace("\r\n", "\n").replace("\r", "\n").translate(DIGITS).split("\n")
-    out = []
+# SKB-180: an image the owner pasted is no signature. Gmail names a pasted image by its file
+# (`[image: image.png]`, `[image: Screenshot … .png]`) and a signature's logo by its alt text.
+IMAGE_ALT = re.compile(r"\s*\[image:\s*([^\]]*)", re.I)
+IMAGE_FILE = re.compile(r"\.(?:png|jpe?g|gif|heic|heif|webp|bmp|tiff?)\s*$", re.I)
+
+
+def owner_ident(addr, name):
+    """What names the owner in a signature: the address and the display name, whole. A domain or a first
+    name is not enough: a hedge under a pasted image that names either would be cut as a signature (the
+    adversarial pass, round 1); a signature that names neither is read, and an approval beside it asked
+    about."""
+    return tuple(x for x in (addr, (name or "").strip().strip('"')) if x)
+
+
+def sig_cut(lines, ident=()):
+    """One part of a reply up to its signature: RFC 3676's "-- " line, or the owner's Gmail signature.
+    That one opens with an `[image: <logo>]` line, and SKB-180 cuts at such a line only when it is not
+    a pasted file, when no 核准, 退回 or English keyword comes after it, and when what comes after it
+    names the owner (`ident`: the address or the display name); of several such lines, at the last,
+    so a pasted image and the text under it stay above the signature and are read."""
     for i, line in enumerate(lines):
         if line == "-- ":
-            break       # RFC 3676's signature line, exactly as Gmail writes it; a typed "--" is the owner's own text
-        if SIG_IMAGE.match(line) and not KEYWORD.search("\n".join(lines[i:])):
+            lines = lines[:i]   # RFC 3676's signature line, exactly as Gmail writes it; a typed "--" is the owner's own text
             break
-        out.append(line)
-    return "\n".join(out)
+    cut = None
+    for i, line in enumerate(lines):
+        if not SIG_IMAGE.match(line):
+            continue
+        tail = "\n".join(lines[i:])
+        if IMAGE_FILE.search(IMAGE_ALT.match(tail).group(1)) or KEYWORD.search(tail):
+            continue
+        if any(x and x.lower() in tail.lower() for x in ident):
+            cut = i
+    return lines if cut is None else lines[:cut]
+
+
+def norm_reply(text, ident=(), cut=True):
+    """The reply's own lines, its digits made ASCII and a line's ">" marks taken off (the owner typed
+    them: `reply_text` has already set the quote aside). With `cut`, they end at the signature
+    (`sig_cut`); `reply_text` has already cut each part of a reply at its own."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").translate(DIGITS).split("\n")
+    if cut:
+        lines = sig_cut(lines, ident)
+    return "\n".join(QUOTE_MARK.sub("", x) for x in lines)
 
 
 def asks(t):
@@ -944,21 +1120,24 @@ def asks(t):
     return bool(QUESTION.search(LINK.sub(" ", t)))
 
 
-def has_instruction(text, names=()):
+def has_instruction(text, names=(), ident=None, cut=True):
     """Thanks and greetings alone are no answer; anything else is read, and asked about once if it
     cannot be read."""
-    t = norm_reply(text)
+    t = norm_reply(text, names[:1] if ident is None else ident, cut)
     return asks(t) or any(c.strip() and not polite(c.strip(), names) for c in CLAUSE.split(t))
 
 
-def parse_reply(text, count, names=()):
+def parse_reply(text, count, names=(), ident=None, cut=True, bare_ok=True):
     """The owner's reply -> (approve, reject) as sorted lists of row numbers, or Unreadable with the
-    reason in zh-TW."""
-    t = norm_reply(text)
+    reason in zh-TW. `ident` (the owner's address and name; by default the longest of `names`) finds
+    the signature; `cut=False` for text `reply_text` has already cut. `bare_ok=False` when the reply
+    has lines inside or under the quote: a bare "approved" or "rejected" there sits under one row and
+    must never decide every row."""
+    t = norm_reply(text, names[:1] if ident is None else ident, cut)
     if asks(t):
         raise Unreadable("回覆裡有問句，我分不出這是決定還是問題")
     approve, reject, all_ok, all_no, said, talk = set(), set(), False, False, False, None
-    bare = False    # a bare "approved": the whole mail, but only when the reply says nothing else
+    bare = bare_no = False  # a bare "approved" or "rejected": the whole mail, only when the reply says nothing else
     for clause in CLAUSE.split(t):
         c = clause.strip()
         if not c:
@@ -974,6 +1153,8 @@ def parse_reply(text, count, names=()):
                 break
             if m.group(6):
                 bare = True
+            elif m.group(7):
+                bare_no = True
             elif m.group(2):
                 all_ok = True
             elif m.group(3):
@@ -995,10 +1176,18 @@ def parse_reply(text, count, names=()):
         said = True
     if not said:
         raise Unreadable("回覆裡沒有「核准」或「退回」（英文寫 approve 或 reject 也可以）")
+    if (bare or bare_no) and not bare_ok:
+        raise Unreadable("「approved」或「rejected」只有整封回覆只寫這個字時才代表全部；寫在引用的原信裡或旁邊有其他字時，請寫編號")
     if bare and (approve or reject or all_no):
         # "Approve 1 and 3. Approved." confirms 1 and 3; it never approves the rows it left out
         raise Unreadable("「approved」單獨一句才代表全部核准，和編號寫在一起時我分不出要核准哪幾件")
+    if bare_no and (approve or reject or all_ok or bare):
+        raise Unreadable("「rejected」單獨一句才代表全部退回，和編號或核准寫在一起時我分不出要退回哪幾件")
+    if bare_no and talk is not None:
+        # SKB-180: as strict as "approved"; a numbered rejection may carry its reasons, a bare one not
+        raise Unreadable("「rejected」只有整封回覆只寫這個字時才代表全部退回，還寫了「%s」" % clip(talk, 20))
     all_ok = all_ok or bare
+    all_no = all_no or bare_no
     if talk is not None and (approve or all_ok):
         raise Unreadable("除了核准和退回，還寫了「%s」，我不確定是不是有幾件要先排除" % clip(talk, 20))
     if all_ok and all_no:
@@ -1487,7 +1676,7 @@ def a_decide(d, now=None):
         raise L.Refuse(3, "the thread was saved without its analysis; fetch it with include_analysis as printed")
     owner, account = owner_of(run).lower(), run["account"].lower()
     replies, restates, confirms = [], [], []
-    for m in msgs[1:]:                              # thread order, never the Date header's order
+    for idx, m in enumerate(msgs[1:], 1):           # thread order, never the Date header's order
         # the 【週結】 goes to the whole team, so anyone may write in the thread. Two voices speak here
         # and no other: the running account, in this run's own marker messages, and the owner, in
         # replies. They are one address unless the config names an `owner_account` (SKB-170). When they
@@ -1502,7 +1691,9 @@ def a_decide(d, now=None):
             elif body.startswith(RESTATE_HEAD):
                 restates.append(m["n"])
         elif m["from"] == owner:
-            replies.append((m, body))
+            # SKB-180: the owner's own lines, inside the quote too, never the quoted mail's
+            top, inside, doubt = reply_parts(m["body"], [x["body"] for x in msgs[:idx]], owner_ident(m["from"], m["name"]))
+            replies.append((m, ((top + "\n\n" + inside).strip(), inside, doubt)))
     if confirms:
         # final: the confirmation went out, and only the Updates write after it is missing
         ok, no = confirmed_lists(confirms[-1])
@@ -1524,17 +1715,19 @@ def a_decide(d, now=None):
         os.remove(state_file(run["week"], "draft-seen"))
     except OSError:
         pass
-    instr = [(m, t) for m, t in replies if has_instruction(t, name_tokens(m["name"]))]
+    instr = [(m, t) for m, t in replies if t[2] or has_instruction(t[0], name_tokens(m["name"]), cut=False)]
     if not instr:
         if look > 1:
             raise L.Refuse(6, "the reply that was decided is no longer in the thread")
         return {"status": "waiting", "delivered": "no-reply-yet"}
-    m, body = instr[-1]
+    m, (body, inside, doubt) = instr[-1]
     key = reply_key(m)
     if (restates and max(restates) > m["n"]) or key in read_list(state_file(run["week"], "restated.json")):
         return {"status": "waiting", "delivered": "asked-to-restate"}
     try:
-        ok, no = parse_reply(body, count, name_tokens(m["name"]))
+        if doubt:
+            raise Unreadable("引用的原信裡有一行「%s」，我分不出是你寫的還是原信的" % clip(unmarked(doubt), 20))
+        ok, no = parse_reply(body, count, name_tokens(m["name"]), cut=False, bare_ok=not inside)
     except Unreadable as e:
         run["pending_send"] = {"kind": "restate", "key": key}
         L.save_run(run)
@@ -1653,9 +1846,9 @@ def selftest():
             if e.code != code:
                 fails.append("%s: refused with %d (%s), want %d" % (name, e.code, e, code))
 
-    def reads(name, text, count, want, names=()):
+    def reads(name, text, count, want, names=(), ident=None):
         try:
-            check(name, parse_reply(text, count, names), want)
+            check(name, parse_reply(text, count, names, ident), want)
         except Unreadable as e:
             fails.append("%s: unreadable (%s)" % (name, e))
 
@@ -1665,6 +1858,14 @@ def selftest():
             fails.append("%s: was read as %r" % (name, got))
         except Unreadable:
             pass
+
+    def raises(fn, *args):
+        """True when fn(*args) raises Unreadable."""
+        try:
+            fn(*args)
+        except Unreadable:
+            return True
+        return False
 
     me = name_tokens("Peter Tu")
     # the grammar
@@ -1773,7 +1974,6 @@ def selftest():
                        ("Approved above numbers", "Approved!\nApprove 1 3"),
                        ("Approved as a sign-off under numbers", "approve 1 3\n\nApproved\nPeter Tu"),
                        ("Approved beside a rejection", "Approved\nreject 2"),
-                       ("Rejected, alone", "Rejected"),
                        ("the same number both ways", "approve 1 reject 1"),
                        ("both ways across the languages", "核准 2\nreject 2"),
                        ("approve all and reject all", "approve all\nreject all"),
@@ -1795,6 +1995,48 @@ def selftest():
         unreadable(name, text, 5, me)
     reads("a signature that declines liability is still cut", "全部核准\n\n[image: Example]\nPeter Tu\nWe accept no rejections",
           5, ([1, 2, 3, 4, 5], []), me)
+    # SKB-180 decision 2: a bare "Rejected", the whole reply in any case, rejects every row, as strictly
+    # as a bare "Approved" approves every row: never beside numbers, an approval or a reason
+    for name, text in (("Rejected, alone", "Rejected"), ("rejected, lower case, a full stop", "rejected."),
+                       ("REJECTED", "REJECTED"), ("Rejected, thanks", "Rejected, thanks!"),
+                       ("Rejected and a sign-off", "Rejected\n\nBest,\nPeter"),
+                       ("Rejected above a Gmail signature", "Rejected" + sig)):
+        reads(name, text, 5, ([], [1, 2, 3, 4, 5]), me)
+    reads("a numbered rejection still reads as before", "rejected 2", 5, ([], [2]), me)
+    for name, text in (("Rejected with a reason", "Rejected, the dates are wrong"),
+                       ("Rejected, a reason on the next line", "Rejected\nthe dates are wrong"),
+                       ("Rejected beside numbers", "Rejected\nreject 2"),
+                       ("Rejected beside a Chinese rejection", "Rejected 退回 2"),
+                       ("Rejected beside an approval", "Rejected. Approve 1."),
+                       ("an approval, then Rejected", "approve 1 3\nRejected"),
+                       ("Approved and Rejected", "Approved\nRejected"),
+                       ("全部核准 and Rejected", "全部核准\nRejected"),
+                       ("not rejected", "Not rejected"),
+                       ("Rejected?", "Rejected?"),
+                       ("reject, alone", "reject"),
+                       ("Declined, alone", "Declined")):
+        unreadable(name, text, 5, me)
+    # SKB-180 3a: an image the owner pastes is no signature, so the text under it is read
+    unreadable("a hedge under a pasted image is read", "全部核准\n\n[image: image.png]\n第 2 件先不要" + sig, 5, me)
+    unreadable("a pasted screenshot beside an approval is asked about",
+               "全部核准\n\n[image: Screenshot 2026-12-13 at 10.00.00.png]" + sig, 5, me)
+    reads("a reason under a pasted image, on a rejection", "退回 2\n\n[image: image.png]\n原因見圖" + sig, 5, ([], [2]), me)
+    unreadable("a hedge between a logo image and the signature is read (the last logo naming the owner cuts)",
+               "全部核准\n\n[image: Chart]\n第 2 件先不要" + sig, 5, me)
+    unreadable("a hedge under a pasted image, above a text signature, is read",
+               "全部核准\n\n[image: image.png]\n第 2 件先不要\n\nPeter Tu", 5, me)
+    unreadable("an image with a decision under it cuts nothing, though the owner's name follows",
+               "核准 1\n[image: Chart]\n退回 2\nPeter Tu", 5, me)
+    unreadable("a logo that names no owner after it cuts nothing",
+               "全部核准\n\n[image: Example Co]\nFounder · CEO\nMaking things work.", 5, me)
+    reads("the owner's address names the owner too", "全部核准\n\n[image: Example Co]\nFounder\npeter@example.com",
+          5, ([1, 2, 3, 4, 5], []), ident=("peter@example.com", ""))
+    check("a pasted image keeps the lines under it", norm_reply("核准 1\n[image: image.png]\n謝謝" + sig, ("Peter Tu",)).strip(),
+          "核准 1\n[image: image.png]\n謝謝")
+    # SKB-180 3b: a line the owner starts with ">" is the owner's own, above the attribution
+    reads("a > line the owner wrote", "退回 2\n> 核准 1", 5, ([1], [2]), me)
+    reads("a >> line the owner wrote", ">> 全部核准", 5, ([1, 2, 3, 4, 5], []), me)
+    unreadable("a hedge on a > line is read", "全部核准\n> 第 2 件先不要", 5, me)
     check("restate request: both languages' words", all(w in restate_body("x", 3) for w in (GRAMMAR, GRAMMAR_EN)), True)
     check("instruction: thanks alone is not", has_instruction("謝謝！\n\n-- \nPeter 0912", me), False)
     check("instruction: thanks and the owner's name is not", has_instruction("謝謝 Peter", me), False)
@@ -1811,7 +2053,19 @@ def selftest():
     check("strip a zh attribution", strip_quote(body_zh), "全部核准")
     wrap_zh = "核准 2\n\nPeter Tu <peter_tu@example.com>\n於 2026年10月16日 週五 上午10:05\n寫道：\n\n> 退回 2"
     check("strip a wrapped zh attribution", strip_quote(wrap_zh), "核准 2")
-    check("strip > lines", strip_quote("退回 2\n> 核准 1"), "退回 2")
+    check("a > line with no attribution above or below is the owner's (SKB-180)",
+          reply_text("退回 2\n> 核准 1", ["提案"], ("Peter Tu",)), "退回 2\n\n> 核准 1")
+    check("a > line above the attribution is the owner's (SKB-180)",
+          strip_quote("退回 2\n> 核准 1\n\nOn Fri, Oct 16, 2026 Peter Tu wrote:\n> 提案"), "退回 2\n> 核准 1")
+    check("a zh-CN attribution (写道：) starts the quote", strip_quote("全部核准\n\nPeter Tu <p@example.com> 于2026年10月16日周五 写道：\n> 退回 2"),
+          "全部核准")
+    check("a capital [Image: …] line is read, not a crash", parse_reply("全部核准\n\n[Image: Logo]\nPeter Tu\nFounder", 2, me), ([1, 2], []))
+    check("the owner, by address and whole display name only", owner_ident("peter_tu@example.com", '"杜 Peter Tu"'),
+          ("peter_tu@example.com", "杜 Peter Tu"))
+    apple = "全部核准\n\n> On 16 Oct 2026, at 10:21, peter_tu@example.com wrote:\n> \n> 退回 2"
+    check("Apple Mail's attribution inside the quote is still one", strip_quote(apple), "全部核准")
+    outlook = "全部核准\n\nFrom: Peter Tu\nSent: Friday\n\n退回 2\n\n核准 1"
+    check("a header-style quote: nothing under it is read (as before)", reply_text(outlook, ["x"], ("Peter Tu",)), "全部核准")
     check("no quote", strip_quote("全部核准\n"), "全部核准")
 
     # threads, in the layout get_gmail_thread_content prints
@@ -1827,6 +2081,29 @@ def selftest():
         if attach:
             out += "--- ATTACHMENTS ---\n1. a.pdf (application/pdf, 1.0 KB)\n   Attachment ID: x\n\n"
         return out
+
+    def gtext(markup, width=78):
+        """An HTML mail as Gmail's reply quotes it (the W50 thread's shape): a <b> in stars, a list item
+        as "   - ", a table row on a line of its own with its cells spaced, a <br> as a line break, and
+        long lines wrapped at a space."""
+        t = re.sub(r"</?b>", "*", markup)
+        t = re.sub(r"<li>", "\n   - ", t)
+        t = re.sub(r"</t[dh]>", " ", re.sub(r"<tr>", "\n", re.sub(r"<br>", "\n", t)))
+        t = html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"</p>|</ul>|</table>", "\n\n", t)))
+        out = []
+        for line in t.split("\n"):
+            line = line.rstrip()
+            while len(line) > width and " " in line[1:width]:
+                cut = line.rindex(" ", 1, width)
+                out.append(line[:cut])
+                line = ("   " if line.startswith("   - ") else "") + line[cut + 1:]
+            out.append(line)
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip("\n")
+
+    def gq(text, attribution="On Fri, Oct 16, 2026 at 10:21 AM <peter_tu@example.com> wrote:"):
+        """Gmail's quote of a message: its attribution, then every line behind "> " (">" when blank)."""
+        return "\n\n%s\n\n" % attribution + "\n".join(">" if not x else ">" + x if x.startswith(">") else "> " + x
+                                                    for x in text.split("\n")) + "\n"
 
     subj = subject_for("2026-W42", 3)
     check("subject", subj, "【週結】WB 10/12 那週 · 3 件變更提案（2026-W42）")
@@ -2215,6 +2492,8 @@ def selftest():
         check("no account, no copy", self_copy("team@example.com", ""), "")
         mail = open(ck["mail"]["body_path"], encoding="utf-8").read()
         flat = flat_text(mail)
+        gm = gtext(mail)                                # the mail as a Gmail reply quotes it
+        check("a Gmail quote of the mail squashes to the mail's own text", squash_body(gq(gm)).endswith(squash(flat)), True)
         check("mail shows the shadow banner", "試行中" in mail, True)
         check("the mail marks the one proposal that rests on the harvest alone, says what the mark means, and shows its line",
               (flat.count("只有收成佐證"), "標「只有收成佐證」的提案沒有會議紀錄" in flat, "Bob Wu 的收成（進行中）：做 1.10 的訪談" in flat,
@@ -2421,13 +2700,14 @@ def selftest():
               ("recheck", [1, 3, 4, 5], [2]))
         # SKB-179, in the shape of the 2026-W50 thread: the owner's English reply, above Gmail's English
         # attribution and the quoted 【週結】, was no answer; now it is read like 全部核准
-        quoted = "\r\n\r\nOn Thu, Oct 15, 2026 at 8:43 PM <%s> wrote:\r\n\r\n> 提案 …\r\n>\r\n" % owner
+        quoted_lf = gq(gm, "On Thu, Oct 15, 2026 at 8:43 PM <%s> wrote:" % owner)
+        quoted = quoted_lf.replace("\n", "\r\n")
         en = apply_with(thread(R("Approve all" + quoted)))
         check("W50: Approve all decides, all approved", (en["status"], en["approved"], en["rejected"], en["pending"]),
               ("recheck", [1, 2, 3, 4, 5], [], []))
         en2 = apply_with(thread(R("Approve all" + quoted),
-                                R("全部核准\r\n\r\nOn Sun, Oct 18, 2026 at 9:39 AM Peter Tu <%s> wrote:\r\n\r\n> Approve all"
-                                  % owner + quoted.replace("> ", ">> "), "Sat, 17 Oct 2026 10:45:00 +0800")))
+                                R(("全部核准" + gq("Approve all" + quoted_lf, "On Sun, Oct 18, 2026 at 9:39 AM Peter Tu <%s> wrote:"
+                                                   % owner)).replace("\n", "\r\n"), "Sat, 17 Oct 2026 10:45:00 +0800")))
         check("W50: the newest of the two replies decides", (en2["status"], en2["approved"], L.load_run(en2["dir"])["decided"]["reply"]),
               ("recheck", [1, 2, 3, 4, 5], "<r3@x>"))
         enr = apply_with(thread(R("approve 1, 3\r\nreject 2" + quoted)))
@@ -2446,8 +2726,161 @@ def selftest():
         enb = apply_with(thread(R("approve 2\r\nreject 2" + quoted)))
         check("a number both approved and rejected in English: asked, not guessed", (enb["delivered"], "send" in enb),
               ("reply-unreadable", True))
+        # SKB-180: answers inside the quoted 【週結】 (3c), a ">" line the owner wrote (3b), a bare Rejected
+        # (decision 2), on threads in the W50 shape: the quote is Gmail's rendering of the mail sent
+        ql = quoted_lf.split("\n")
+        row2 = next(i for i, x in enumerate(ql) if x.startswith("> 2 #"))
+
+        def inside(top, *at):
+            """`top` above the quote, and each (line index, text) typed into the quote at that line."""
+            lines = list(ql)
+            for i, add in sorted(at, reverse=True):
+                lines[i:i] = add.split("\n")
+            return R(top + "\n".join(lines))
+
+        def decided(res):
+            return (res["status"], res.get("approved"), res.get("rejected"), res.get("pending"), res["delivered"])
+
+        check("3c: an answer under a row, the top left empty, decides",
+              decided(apply_with(thread(inside("", (row2, "核准 1 3"))))),
+              ("recheck", [1, 3], [], [2, 4, 5], "shadow;2-approved;0-rejected;3-pending"))
+        check("3c: an answer under the quote (bottom-posted) decides",
+              decided(apply_with(thread(inside("", (len(ql), "全部核准 退回 2")))))[:4], ("recheck", [1, 3, 4, 5], [2], []))
+        check("3c: an answer above the quote, under the attribution, decides",
+              decided(apply_with(thread(inside("", (4, "全部核准")))))[:4], ("recheck", [1, 2, 3, 4, 5], [], []))
+        check("3c: a rejection inside the quote joins the approval above it",
+              decided(apply_with(thread(inside("全部核准", (row2 + 1, "退回 2")))))[:4], ("recheck", [1, 3, 4, 5], [2], []))
+        hedged = apply_with(thread(inside("全部核准", (row2 + 1, "這件先等等"))))
+        check("3c: a hedge inside the quote under an approval: asked, never approved",
+              (hedged["delivered"], "send" in hedged, "這件先等等" in hedged.get("send", {}).get("args", {}).get("body", "")),
+              ("reply-unreadable", True, True))
+        bare_in = apply_with(thread(inside("", (row2, "核准"), (row2 + 2, "退回"))))
+        check("3c: a bare 核准 under a row names no number: the restate request, not a guess",
+              (bare_in["delivered"], bare_in.get("send", {}).get("args", {}).get("body", "").startswith(RESTATE_HEAD)),
+              ("reply-unreadable", True))
+        check("3c: the quoted mail alone, its examples and rows untouched, is no answer",
+              apply_with(thread(inside("")))["delivered"], "no-reply-yet")
+        check("3c: no line of the quoted mail reads as a decision on its own",
+              [x for x in ql if x.strip(">").strip() and has_instruction(x) and not raises(parse_reply, x, 5)], [])
+        typed = apply_with(thread(inside("全部核准", (row2, "> 退回 3"))))
+        check("3b: a > line the owner typed inside the quote is read", decided(typed)[:4], ("recheck", [1, 2, 4, 5], [3], []))
+        check("3b: a > line above the quoted mail's first line, found word for word in the mail: asked",
+              apply_with(thread(inside("全部核准", (4, "> 退回 2"))))["delivered"], "reply-unreadable")
+        retyped = apply_with(thread(inside("全部核准", (row2, "> 退回 2"))))
+        check("3b: a > line inside the quote that stands word for word in the mail (its example 退回 2): asked",
+              (retyped["delivered"], "分不出是你寫的還是原信的" in retyped.get("send", {}).get("args", {}).get("body", "")),
+              ("reply-unreadable", True))
+        edited = list(ql)
+        edited[row2] += " 核准"
+        check("3c: a quoted row the owner edited is read, and asked about",
+              apply_with(thread(R("全部核准" + "\n".join(edited))))["delivered"], "reply-unreadable")
+        cut = ql[:row2 - 3] + ql[row2:]
+        check("3c: a quote cut in the middle: the rest is read as the owner's, and asked about",
+              apply_with(thread(R("全部核准" + "\n".join(cut))))["delivered"], "reply-unreadable")
+        check("3c: a quote cut at its end is still the quote",
+              decided(apply_with(thread(R("全部核准" + "\n".join(ql[:row2])))))[:4], ("recheck", [1, 2, 3, 4, 5], [], []))
+        check("3b: a > line above the attribution is read", decided(apply_with(thread(R("全部核准\n> 退回 2" + quoted_lf))))[:4],
+              ("recheck", [1, 3, 4, 5], [2], []))
+        check("3b: a hedge on a > line above the attribution: asked",
+              apply_with(thread(R("全部核准\n> 第 2 件先不要" + quoted_lf)))["delivered"], "reply-unreadable")
+        apple_q = "\n\n> On 15 Oct 2026, at 20:43, %s wrote:\n>\n" % owner + "\n".join("> " + x for x in gm.split("\n"))
+        apple_w = ("\n\n> On 15 Oct 2026, at 20:43, Peter Tu\n> wrote:\n>\n"
+                   + "\n".join("> " + x for x in gm.split("\n")))
+        check("an Apple Mail quote whose attribution wraps is the quote",
+              decided(apply_with(thread(R("核准 1" + apple_w))))[:4], ("recheck", [1], [], [2, 3, 4, 5]))
+        check("an Apple Mail quote (its attribution behind >) is the quote",
+              decided(apply_with(thread(R("核准 1" + apple_q))))[:4], ("recheck", [1], [], [2, 3, 4, 5]))
+        # the newest reply quotes the one before it, which quotes the mail: neither quote is read
+        older = "全部核准" + quoted_lf
+        newer = "退回 2" + gq(older, "On Sat, Oct 17, 2026 at 9:00 AM Peter Tu <%s> wrote:" % owner)
+        check("a quoted earlier reply is no answer of the newer one",
+              decided(apply_with(thread(R(older), R(newer, "Sat, 17 Oct 2026 09:30:00 +0800"))))[:4], ("recheck", [], [2], [1, 3, 4, 5]))
+        signed = "全部核准" + quoted_lf + "\n-- \nPeter Tu\n0912 345 678"
+        resigned = "核准 1" + gq(signed, "On Sat, Oct 17, 2026 at 9:00 AM Peter Tu <%s> wrote:" % owner)
+        check("a quoted -- line, from an earlier reply's signature, is no one's words",
+              decided(apply_with(thread(R(signed), R(resigned, "Sat, 17 Oct 2026 09:30:00 +0800"))))[:4],
+              ("recheck", [1], [], [2, 3, 4, 5]))
+        ann = R("我週末再看", "Sat, 17 Oct 2026 08:00:00 +0800", "Ann <ann@example.com>")
+        check("a reply to the mail under a teammate's message: the quote is still the mail's",
+              decided(apply_with(thread(ann, R("核准 1" + quoted_lf))))[:4], ("recheck", [1], [], [2, 3, 4, 5]))
+        sigq = "全部核准\n\n[image: image.png]\n第 2 件先不要" + sig + quoted_lf
+        check("3a: a hedge under a pasted image, above the signature and the quote: asked",
+              apply_with(thread(R(sigq)))["delivered"], "reply-unreadable")
+        check("3a: the signature above the quote, an answer inside it: the signature is cut, the answer read",
+              decided(apply_with(thread(R(sig.strip("\n") + "\n" + "\n".join(ql[:row2] + ["退回 2"] + ql[row2:])))))[:4],
+              ("recheck", [], [2], [1, 3, 4, 5]))
+        check("a signature under the quote (Gmail's default place, after its -- line) is cut",
+              decided(apply_with(thread(R("全部核准" + quoted_lf + "\n-- \nPeter Tu\n0912 345 678"))))[:4],
+              ("recheck", [1, 2, 3, 4, 5], [], []))
+        # the code review, round 1: a zh-CN or missing attribution, a short quoted message, a signature
+        # that names the owner by the address's domain only
+        check("a zh-CN attribution (写道：): the quote is still set aside",
+              decided(apply_with(thread(R("全部核准" + gq(gm, "Peter Tu <%s> 于2026年10月15日周四 写道：" % owner)))))[:4],
+              ("recheck", [1, 2, 3, 4, 5], [], []))
+        check("no attribution at all: the > quote is still compared, not read",
+              decided(apply_with(thread(R("全部核准\n\n" + "\n".join(ql[4:])))))[:4], ("recheck", [1, 2, 3, 4, 5], [], []))
+        check("no attribution, a > line the owner typed above the quote: read",
+              decided(apply_with(thread(R("全部核准\n> 退回 3\n\n" + "\n".join(ql[4:])))))[:4], ("recheck", [1, 2, 4, 5], [3], []))
+        check("no attribution, a > line that is the mail's own example (退回 2): asked, never guessed",
+              apply_with(thread(R("全部核准\n> 退回 2")))["delivered"], "reply-unreadable")
+        short = R("退回 2 吧", "Sat, 17 Oct 2026 08:00:00 +0800", "Ann <ann@example.com>")
+        check("a teammate's short message quoted whole is the quote, not the owner's words",
+              decided(apply_with(thread(short, R("全部核准" + gq("退回 2 吧", "On Sat, Oct 17, 2026 Ann <ann@example.com> wrote:")))))[:4],
+              ("recheck", [1, 2, 3, 4, 5], [], []))
+        check("a logo signature naming neither the owner's address nor name is read: asked, never cut by guess",
+              apply_with(thread(R("全部核准\n\n[image: Example]\nFounder · CEO\nexample.com" + quoted_lf)))["delivered"],
+              "reply-unreadable")
+        # the adversarial pass, round 1
+        check("a bare Approved above the untouched quote approves every row",
+              decided(apply_with(thread(R("Approved" + quoted_lf))))[:4], ("recheck", [1, 2, 3, 4, 5], [], []))
+        for name, at in (("a bare Approved under row 1, nothing above", ((row2 - 1, "Approved"),)),
+                         ("Approved under rows 1 and 3, row 2 left out", ((row2 - 1, "Approved"), (row2 + 2, "Approved"))),
+                         ("approved, thanks under one row", ((row2 + 2, "approved, thanks"),)),
+                         ("a bare Rejected under row 2", ((row2 + 1, "Rejected"),))):
+            check("inside the quote, " + name + ": asked, never every row",
+                  apply_with(thread(inside("", *at)))["delivered"], "reply-unreadable")
+        check("Approved above the quote, a polite line inside it: asked (a bare word decides only alone)",
+              apply_with(thread(inside("Approved", (row2, "謝謝"))))["delivered"], "reply-unreadable")
+        trimmed = "退回 2" + gq("全部核准", "On Sat, Oct 17, 2026 at 9:00 AM Peter Tu <%s> wrote:" % owner)
+        check("a newer reply whose quote of the older one is trimmed to 全部核准: asked, never read as the owner's",
+              apply_with(thread(R(older), R(trimmed, "Sat, 17 Oct 2026 09:30:00 +0800")))["delivered"], "reply-unreadable")
+        check("a quoted selection of the mail's example (> 核准 1 3): asked",
+              apply_with(thread(R("退回 2" + gq("核准 1 3"))))["delivered"], "reply-unreadable")
+        ann13 = R("核准 1 3", "Sat, 17 Oct 2026 08:00:00 +0800", "Ann <ann@example.com>")
+        check("a teammate's quote-less 核准 1 3, quoted under the owner's thanks: no answer",
+              apply_with(thread(ann13, R("OK 謝謝" + gq("核准 1 3", "On Sat, Oct 17, 2026 Ann <ann@example.com> wrote:"))))["delivered"],
+              "no-reply-yet")
+        ann_wait = R("第 2 件先等等", "Sat, 17 Oct 2026 08:00:00 +0800", "Ann <ann@example.com>")
+        check("a line the owner typed without > marks is the owner's, though a teammate wrote the same",
+              apply_with(thread(ann_wait, R("全部核准\n\nOn Sat, Oct 17, 2026 Ann <ann@example.com> wrote:\n\n第 2 件先等等")))["delivered"],
+              "reply-unreadable")
+        # the code review, round 2
+        older_no = R("退回 2", "Sat, 17 Oct 2026 08:00:00 +0800")
+        nested = "全部核准\n\n> 退回 2\n>\n> On Thu, Oct 15, 2026 at 8:43 PM <%s> wrote:\n>\n" % owner + "\n".join(">> " + x for x in gm.split("\n"))
+        check("the reply's attribution deleted, a quoted reply's own attribution below: the quoted 退回 2 is never read as the owner's",
+              apply_with(thread(older_no, R(nested, "Sat, 17 Oct 2026 09:30:00 +0800")))["delivered"], "reply-unreadable")
+        check("a stray polite > line in a later thanks (謝謝 is also in the mail): no answer, the earlier reply still decides",
+              decided(apply_with(thread(R("核准 1 3"), R("好的\n> 謝謝", "Sat, 17 Oct 2026 09:30:00 +0800"))))[:4],
+              ("recheck", [1, 3], [], [2, 4, 5]))
+        # the adversarial pass, round 2
+        ann_says = R("我覺得第 2 件先等等", "Sat, 17 Oct 2026 08:00:00 +0800", "Ann <ann@example.com>")
+        check("no attribution, a > line a teammate also wrote: asked, never set aside as her quote",
+              apply_with(thread(ann_says, R("全部核准\n> 第 2 件先等等")))["delivered"], "reply-unreadable")
+        ann3 = R("退回 3", "Sat, 17 Oct 2026 08:00:00 +0800", "Ann <ann@example.com>")
+        check("no attribution, a short > line that is a teammate's whole message: asked",
+              apply_with(thread(ann3, R("全部核准\n> 退回 3")))["delivered"], "reply-unreadable")
+        check("an attribution over a quote of a message the thread does not hold: asked, never read as the owner's",
+              apply_with(thread(R("ok thanks\n\nOn Sat, Oct 17, 2026 Ann <ann@example.com> wrote:\n\n> Approve all")))["delivered"],
+              "reply-unreadable")
+        check("a hedge under a pasted image that names the owner's domain is not cut as a signature",
+              apply_with(thread(R("全部核准\n\n[image: 後台]\n第 2 件先不要，見 https://crm.example.com/deals" + quoted_lf)))["delivered"],
+              "reply-unreadable")
+        rj = apply_with(thread(R("Rejected" + quoted)))
+        check("decision 2: a bare Rejected rejects every row", decided(rj)[:4], ("recheck", [], [1, 2, 3, 4, 5], []))
+        check("decision 2: Rejected with a reason is asked about",
+              apply_with(thread(R("Rejected, the dates are wrong" + quoted)))["delivered"], "reply-unreadable")
         # the decision: write the Proposals block, read it and the thread again, confirm, then write Updates
-        th = thread(R("全部核准 退回 2\n\nOn Fri, Oct 16, 2026 Peter Tu wrote:\n> 提案"))
+        th = thread(R("全部核准 退回 2" + gq(gm, "On Fri, Oct 16, 2026 Peter Tu wrote:")))
         if os.path.exists(dec):
             os.remove(dec)
         ok = apply_with(th)
@@ -2559,8 +2992,7 @@ def selftest():
         hedge = apply_with(thread(R("全部核准"), R("等一下，先別套用", "Sat, 17 Oct 2026 09:10:00 +0800")))
         check("a hedge after a reply is read, and asked about", hedge["delivered"], "reply-unreadable")
         # the reply quotes the approval mail, whose own grammar line holds 全部核准 and 退回 2
-        quoted = ("核准 1\n\nOn Fri, Oct 16, 2026 at 10:21 AM Peter Tu <%s>\nwrote:\n\n"
-                  "> 直接回覆這封信就好：「全部核准」、「核准 1 3」、「退回 2」或「全部核准 退回 2」。\n> %s 週結 2026-W42" % (owner, MARKER))
+        quoted = "核准 1" + gq(gm, "On Fri, Oct 16, 2026 at 10:21 AM Peter Tu <%s>\nwrote:" % owner)
         partial = apply_with(thread(R(quoted)))
         check("unmentioned rows stay pending", partial["pending"], [2, 3, 4, 5])
         check("an unmentioned row is written 未回覆",
@@ -2898,7 +3330,13 @@ MUTATIONS = [
     ("an English rejection read as an approval", [("(approve if APPROVES.match(m.group(4)) else reject)",
                                                    '(approve if not m.group(4).startswith("退回") else reject)')]),
     ("a bare approved beside numbers approves everything", [("    if bare and (approve or reject or all_no):", "    if False:")]),
-    ("a bare approve approves everything", [("|(approved(?![a-z])))\"", "|(approved?(?![a-z])))\"")]),
+    ("a bare approve approves everything", [("|(approved(?![a-z]))|", "|(approved?(?![a-z]))|")]),
+    # SKB-180: a bare Rejected, as strict as Approved
+    ("a bare rejected not read", [("    all_no = all_no or bare_no\n", "")]),
+    ("a bare rejected beside numbers rejects everything", [("    if bare_no and (approve or reject or all_ok or bare):", "    if False:")]),
+    ("a bare rejected with a reason rejects everything", [("    if bare_no and talk is not None:", "    if False:")]),
+    ("a bare reject rejects everything", [("|(rejected(?![a-z])))\"", "|(reject(?:ed)?(?![a-z])))\"")]),
+    ("a bare declined rejects everything", [("|(rejected(?![a-z])))\"", "|(rejected|declined)(?![a-z]))\"")]),
     ("the restate request quotes the Chinese words alone", [("(MARKER, reason, GRAMMAR, GRAMMAR_EN, count)",
                                                              "(MARKER, reason, GRAMMAR, GRAMMAR, count)")]),
     ("any word joins two runs", [("{0,2}((%s)", "{0,2}(?:\\w+\\s*)?((%s)")]),
@@ -2969,26 +3407,73 @@ MUTATIONS = [
                                  '        raise L.Refuse(3, "missing saved result: %s" % path)\n    raw = open(path')]),
     ("a cut-off thread passed on", [('        except ValueError as e:\n            # SKB-118: on 7 Nov a hand copy cut',
                                      '        except ValueError as e:\n            obj = None\n        if False:\n            # SKB-118: on 7 Nov a hand copy cut')]),
-    ("a Gmail signature read", [('        if SIG_IMAGE.match(line) and not KEYWORD.search("\\n".join(lines[i:])):\n            break',
-                                 '        if False:\n            break')]),
-    ("an image cuts whatever follows", [('if SIG_IMAGE.match(line) and not KEYWORD.search("\\n".join(lines[i:])):',
-                                         'if SIG_IMAGE.match(line):')]),
+    ("a Gmail signature read", [("        if any(x and x.lower() in tail.lower() for x in ident):\n            cut = i",
+                                 "        if False:\n            cut = i")]),
+    ("an image cuts whatever follows", [("if IMAGE_FILE.search(IMAGE_ALT.match(tail).group(1)) or KEYWORD.search(tail):",
+                                         "if False:")]),
+    # SKB-180 3a: a pasted image is no signature; the signature names the owner; the last logo cuts
+    ("a pasted image cuts the text under it", [("if IMAGE_FILE.search(IMAGE_ALT.match(tail).group(1)) or KEYWORD.search(tail):",
+                                                "if KEYWORD.search(tail):")]),
+    ("a logo that names no owner cuts", [("        if any(x and x.lower() in tail.lower() for x in ident):", "        if True:")]),
+    ("the first logo cuts, not the last", [("            cut = i\n", "            cut = i if cut is None else cut\n")]),
     ("a link's ? asks", [('    return bool(QUESTION.search(LINK.sub(" ", t)))', '    return bool(QUESTION.search(t))')]),
     ("a link eats the ? that ends it", [("|\\?(?=[^\\s<>\\u0080-\\uffff]))+", "|\\?)+")]),
     ("a link eats a full-width ？", [("(?:[^\\s<>?\\u0080-\\uffff]|", "(?:[^\\s<>?]|")]),
     ("CR kept in a reply", [('    lines = text.replace("\\r\\n", "\\n").replace("\\r", "\\n").translate(DIGITS).split("\\n")',
                              '    lines = text.translate(DIGITS).split("\\n")')]),
-    ("a wrapped zh attribution kept", [("while j > 0 and i - j < 3 and ATTRIB_PART.search(lines[j - 1].strip()):",
+    ("a wrapped zh attribution kept", [("while j > 0 and i - j < 3 and ATTRIB_PART.search(unmarked(lines[j - 1])):",
                                         "while False:")]),
-    ("quoted text parsed", [('body = strip_quote(m["body"])', 'body = m["body"]')]),
+    ("quoted text parsed", [('            replies.append((m, ((top + "\\n\\n" + inside).strip(), inside, doubt)))',
+                             '            replies.append((m, (m["body"], inside, doubt)))')]),
+    # SKB-180 3b: a ">" line above the attribution is the owner's
+    ("a > line ends the reply", [("        if QUOTE_HEAD.search(s):\n            j = i",
+                                  "        if line.lstrip().startswith(\">\"):\n            return i, len(lines), \"header\"\n"
+                                  "        if QUOTE_HEAD.search(s):\n            j = i")]),
+    ("a > line's marks kept", [('    return "\\n".join(QUOTE_MARK.sub("", x) for x in lines)', '    return "\\n".join(lines)')]),
+    ("Apple Mail's quoted attribution missed", [('    return QUOTE_MARK.sub("", line).strip()', "    return line.strip()")]),
+    # SKB-180 3c: the owner's lines inside the quote, never the quote's
+    ("nothing under the attribution read", [('    if kind in ("reply", "bare"):\n        rest', '    if False:\n        rest')]),
+    ("the whole quote read as the owner's", [('        quote = quoted_lines(rest, refs if kind == "reply" else refs[:1])',
+                                              "        quote = set()")]),
+    ("a line found anywhere in the mail taken for the quote (after the run)",
+     [("        if refs[r].startswith(sq[i], end):", "        if sq[i] in refs[r]:")]),
+    ("a line found anywhere in the mail taken for the quote (before the run)",
+     [("        if refs[r].endswith(sq[i], 0, start):", "        if sq[i] in refs[r]:")]),
+    ("only the newest message compared", [("        for r in range(len(refs) - 1, -1, -1):", "        for r in range(len(refs) - 1, len(refs) - 2, -1):")]),
+    # the code review, round 1
+    ("a zh-CN attribution missed", [('QUOTE_HEAD = re.compile(r"(wrote:|[寫写]道[:：])\\s*$")', 'QUOTE_HEAD = re.compile(r"(wrote:|寫道[:：])\\s*$")')]),
+    ("no attribution: the quote read", [('        if QUOTE_MARK.match(line):\n            return i, i, "bare"', '        if False:\n            return i, i, "bare"')]),
+    ("a short message quoted whole read as the owner's", [("                if n and end == len(refs[r]) and (best is None or n > best[0]):",
+                                                           "                if False:")]),
+    ("a short line anchors anywhere", [("                n, end = forward(ci, r, 0) if refs[r].startswith(t) else (0, 0)\n                if n and end == len(refs[r]) and",
+                                        "                at = refs[r].find(t)\n                n, end = forward(ci, r, at) if at >= 0 else (0, 0)\n                if n and")]),
+    ("a capital [Image: crashes", [('IMAGE_ALT = re.compile(r"\\s*\\[image:\\s*([^\\]]*)", re.I)', 'IMAGE_ALT = re.compile(r"\\s*\\[image:\\s*([^\\]]*)")')]),
+    # the code review, round 2
+    ("a quoted message's own attribution taken for the reply's", [('        if first is not None and first < j and QUOTE_MARK.match(lines[at]):', "        if False:")]),
+    ("a polite > line raises doubt", [("        doubt = next((x for x in inside if QUOTE_MARK.match(x) and not polite(unmarked(x), ident)",
+                                       "        doubt = next((x for x in inside if QUOTE_MARK.match(x)")]),
+    # the adversarial pass, round 2
+    ("no attribution: a teammate's line set aside as quote", [('refs if kind == "reply" else refs[:1])', "refs)")]),
+    ("a quote of a message not in the thread read", [('        if kind == "reply" and not quote and doubt is None:', "        if False:")]),
+    # the adversarial pass, round 1
+    ("a bare word inside the quote decides every row", [("    if (bare or bare_no) and not bare_ok:", "    if False:")]),
+    ("a > line found in the mail read as the owner's", [("        if doubt:\n            raise Unreadable(", "        if False:\n            raise Unreadable(")]),
+    ("a line without > marks taken for the quote", [("if t and QUOTE_MARK.match(lines[i])]", "if t]")]),
+    ("a domain names the owner", [("    return tuple(x for x in (addr, (name or \"\").strip().strip('\"')) if x)",
+                                   "    return tuple(x for x in (addr, addr.rpartition(\"@\")[2], (name or \"\").strip().strip('\"')) if x)")]),
+    ("Gmail's stars and list marks compared", [('SQUASH = re.compile(r"[\\s*>•\\-]+")', 'SQUASH = re.compile(r"\\s+")')]),
+    ("a blank quoted line read", [("if i not in quote and (squash(x) or not QUOTE_MARK.match(x))], ident)",
+                                  "if i not in quote], ident)")]),
+    ("a signature under the quote read", [('        inside = sig_cut([x for i, x in enumerate(rest)',
+                                           '        inside = (lambda xs, _: xs)([x for i, x in enumerate(rest)')]),
     ("a draft read as a reply", [('if int(analysis.get("excluded_drafts") or 0) > 0:', "if False:")]),
     ("a draft note every look", [('if (t - first).total_seconds() >= DRAFT_NOTE_AFTER and not os.path.exists(state_file(run["week"], "draft-noted")):',
                                   "if (t - first).total_seconds() >= DRAFT_NOTE_AFTER:")]),
     ("a sent draft note forgotten", [('write_state(state_file(run["week"], "draft-noted"), L.stamp(L.parse_now(None)))',
                                       "pass")]),
     ("a thread without its analysis", [("if analysis is None:", "if False:")]),
-    ("the older reply wins", [("m, body = instr[-1]", "m, body = instr[0]")]),
-    ("thanks read as an answer", [('instr = [(m, t) for m, t in replies if has_instruction(t, name_tokens(m["name"]))]',
+    ("the older reply wins", [("m, (body, inside, doubt) = instr[-1]", "m, (body, inside, doubt) = instr[0]")]),
+    ("thanks read as an answer", [('instr = [(m, t) for m, t in replies if t[2] or has_instruction(t[0], name_tokens(m["name"]), cut=False)]',
                                    "instr = list(replies)")]),
     ("anyone's reply counts", [('        elif m["from"] == owner:\n', '        else:\n')]),
     ("anyone's marker message counts", [('            if m["from"] != account:\n                continue\n', "")]),

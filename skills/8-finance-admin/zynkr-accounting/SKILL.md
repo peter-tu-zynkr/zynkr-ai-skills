@@ -270,9 +270,10 @@ Give every item one of the six kinds (filing-rules §1), from the document itsel
 against where it would go (§6): already filed, half filed, or not filed. Look one period back for
 the senders that bill on a cadence (§6, stragglers).
 
-Open every attachment you propose to file: the invoice's printed date picks the period, its buyer
-and seller pick 收到 or 開出, and a statement's 對帳單期間 picks its month. A locked PDF stops that
-item, not the run: ask Peter for an unlocked copy (§9) and carry on with the rest.
+Open every attachment you propose to file: the invoice's printed date picks the period and the
+register's 日期 (never the day the mail arrived, whatever earlier rows did), its buyer and seller
+pick 收到 or 開出, and a statement's 對帳單期間 picks its month. A locked PDF stops that item, not
+the run: ask Peter for an unlocked copy (§9) and carry on with the rest.
 
 ### Step F3 — Propose one batch
 
@@ -346,8 +347,10 @@ each with what would settle it (a locked statement waiting for an unlocked copy,
 - **Filing by the label a mail already has (FILE).** The labels are one of the things FILE checks.
   An invoice we paid once sat under the income label because its sender shared a filter with
   income notices; only reading the invoice showed it.
-- **Filing by the mail's date (FILE).** The invoice's printed date picks the period. A bill dated
-  the last day of a month and mailed on the 1st belongs to the earlier month.
+- **Filing by the mail's date (FILE).** The invoice's printed date picks the period and fills the
+  register's 日期, for every vendor. A bill dated the last day of a month and mailed on the 1st
+  belongs to the earlier month. Earlier rows dated by arrival day stay as they are; new rows do not
+  copy them.
 - **Calling a bill missing after one search (FILE).** One Gmail connector hides some automated
   mail. Retry with the other before saying a vendor sent nothing.
 

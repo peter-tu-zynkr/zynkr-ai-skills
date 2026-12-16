@@ -58,8 +58,9 @@ Invoices are kept by the two-month VAT period: 1+2 · 3+4 · 5+6 · 7+8 · 9+10 
 - **`invoice-in` / `invoice-out`:** the attachment's original filename. The one exception is a
   vendor whose filename carries no date (a bare `Invoice-<no>.pdf` or `<no>.pdf`): rename it so
   the folder sorts. Follow the pattern the register's earlier rows use for that vendor (column K
-  shows it); with none, `<Vendor>_<YYYYMMDD>_Invoice-<no>.pdf`, dated by the invoice's date of
-  issue. Use the vendor spelling the register already uses for that counterparty.
+  shows it); with none, `<Vendor>_<YYYYMMDD>_Invoice-<no>.pdf`. Either way the date in the name is
+  the invoice's printed date, the same as column D (§4), even where the earlier names used the day
+  the mail arrived. Use the vendor spelling the register already uses for that counterparty.
 - **`accountant`:** every attachment under its original filename. The accountant names them by
   period and document; renaming breaks the match with their next mail.
 
@@ -76,7 +77,7 @@ gently.
 | A | 期別 | The period, written `YYYY M 月 & M 月` (no 發票 suffix) |
 | B | 收到/開出 | `收到` for `invoice-in`, `開出` for `invoice-out` |
 | C | 類型 | `發票` (a Taiwan e-invoice or paper invoice) · `國外帳單` (a foreign bill) · `折讓單` |
-| D | 日期 | `YYYY-MM-DD`, the date printed on the invoice. Where the earlier rows for the same vendor date it otherwise (a monthly bill dated by the day it arrived), follow them and say so in the proposal |
+| D | 日期 | `YYYY-MM-DD`, the date printed on the invoice, for every vendor: never the day the mail arrived. Some earlier rows date a monthly bill by its arrival day. Leave those rows as they are, and do not copy their dating into new rows |
 | E | 發票號碼 | The invoice number exactly as printed (the dedupe key, §6) |
 | F | 對方 | The counterparty, spelled as earlier rows spell it; a new one as its invoice names it |
 | G | 對方統編 | The counterparty's 統編; blank for a foreign bill |
@@ -126,6 +127,13 @@ Before proposing anything, check each candidate against where it would go:
   counterparty (column F) → already filed. Two vendors can share a short number such as
   `Invoice-0001`, so the number alone is not enough. If the register has it but the period folder
   has no file, or the reverse, propose only the missing half and say which half was missing.
+  Never find the file by the date in its name: earlier files may be named by the day the mail
+  arrived (§3), and may sit in the period folder that day picked. When the register has the row,
+  its column K link is the file: follow it, and call the file missing only when the link is dead.
+  When the register has no row, look in the period folder and the one before it for that vendor's
+  files: a name with the vendor's name and the same invoice number as a whole token (not `123`
+  inside `1234`) is a match; a vendor file whose name carries no number is opened and its number
+  compared before the invoice is called unfiled.
 - **`statement`:** a file with exactly the name §3 gives (`<bank> <YYYY-MM>.pdf`) already in the
   statement folder → already filed. Another bank's statement for the same month is not.
 - **`accountant`:** every attachment already in the filing's folder with the same size, under its
@@ -164,7 +172,10 @@ that sender's past mail in the window and one period back. When it holds more th
 platform that sends both fee e-invoices and 撥款 notices), do not move the sender: propose a filter
 narrowed by subject (`from:<sender> subject:<words only the misfiled kind uses>`) for the right
 label, and back-label only the threads classified as that kind. The sender's other mail keeps its
-label.
+label. The one exception is a sender Peter rules, in this run, sends one kind only (he says so
+when he starts the run or in reply to the batch; this skill keeps no list of rulings): then the
+line moves the whole sender as he ruled. If its mail in the window still holds another kind (an
+`invoice-out` copy, an income notice), name those threads in the line and ask before moving it.
 
 **How a filter is replaced.** Gmail cannot edit a filter in place. Create the new filter first,
 with every other sender and action of the old one unchanged, read it back, and only then delete
