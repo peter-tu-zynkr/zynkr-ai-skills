@@ -124,6 +124,9 @@ RESEND_AFTER = 2400            # a send no later attempt can find in Sent for 40
 DONE_WORDS = re.compile(r"完成|做完|結案|上線|shipped|done", re.I)
 NOTE_LINE = re.compile(r"^(\d{1,2}/\d{1,2}|\d{4}-\d{2}-\d{2}) \S")
 GRAMMAR = "「全部核准」、「核准 1 3」、「退回 2」或「全部核准 退回 2」"
+# SKB-179: the same words in English, which the restate request quotes beside GRAMMAR. The 【週結】 itself
+# still quotes GRAMMAR alone: a sent mail is compared word for word with the one `check` rendered.
+GRAMMAR_EN = "「Approve all」、「approve 1 3」、「reject 2」或「approve all, reject 2」"
 COLS = {"結束": ("K", 10, "USER_ENTERED"), "狀態": ("L", 11, "RAW"), "備註": ("M", 12, None)}
 NOTES_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notes_append.py")
 
@@ -865,15 +868,32 @@ def strip_quote(body):
 # anything is read only when all of its talk is polite (thanks, greetings, the owner's own name, a
 # phone's "Sent from" line), and no reply with a question mark is read at all. A reply that only
 # rejects may carry its reasons.
+# SKB-179: the same grammar in English, in any case and mixed with the Chinese: approve all · approved
+# all · all approved · approved (alone: the whole mail) · approve <numbers> · reject|decline <numbers>
+# · reject all · all rejected. Two runs may be joined by a comma, a full stop or "and" (approve all,
+# reject 2), and
+# numbers by "and" (approve 1 and 3). A bare "approve", like a bare 核准, names nothing and is asked
+# about. On 13 Dec (2026-W50) the owner's "Approve all" was no answer to this grammar.
 DIGITS = str.maketrans("０１２３４５６７８９　～－", "0123456789 ~-")
 CLAUSE = re.compile(r"[\n，。；;！!？?]+")
 QUESTION = re.compile(r"[？?]")
-KEYWORD = re.compile(r"核准|退回")
+KEYWORD = re.compile(r"核准|退回|(?<![a-z])(?:approved?|reject(?:ed)?|declined?)(?![a-z])", re.I)
 CN_NUM = re.compile(r"第\s*[一二三四五六七八九十兩]|[一二三四五六七八九十兩]\s*[項件號個]")
 NUMS = r"第?\s*\d+(?:\s*(?:-|~|到|至)\s*\d+)?(?:\s*[項件號])?"     # never eats the space before the next number
-SEG = re.compile(r"\s*(全部\s*核准|全部\s*退回|(核准|退回)\s*(%s(?:(?:\s*[,、和及與跟]\s*|\s+)%s)*))" % (NUMS, NUMS))
+NUM_SEP = r"(?:\s*(?:[,、和及與跟&]|and(?![a-z]))\s*|\s+)"
+ALL_OK = r"全部\s*核准|approved?\s+all(?![a-z])|all\s+approved(?![a-z])"
+ALL_NO = r"全部\s*退回|(?:reject(?:ed)?|declined?)\s+all(?![a-z])|all\s+(?:rejected|declined)(?![a-z])"
+APPROVE_WORD = r"核准|approved?(?![a-z])"
+REJECT_WORD = r"退回|reject(?:ed)?(?![a-z])|declined?(?![a-z])"
+# one run: at most two joints before it (a comma, 、, &, a full stop or "and": "approve all, and reject
+# 2"), then the run in group 1; group 2 is set on 全部核准 and its English forms, group 3 on 全部退回 and
+# its, group 4 holds the keyword and group 5 the numbers, group 6 a bare "approved"
+SEG = re.compile(r"\s*(?:(?:[,、&.]|and(?![a-z]))\s*){0,2}((%s)|(%s)|(%s|%s)\s*(%s(?:%s%s)*)|(approved(?![a-z])))"
+                 % (ALL_OK, ALL_NO, APPROVE_WORD, REJECT_WORD, NUMS, NUM_SEP, NUMS), re.I)
+APPROVES = re.compile(r"核准|approved?$", re.I)
 POLITE = re.compile(r"^(?:謝謝|感謝|多謝|謝啦|謝囉|thanks|thank you|thx|ok|okay|好的|好|收到|了解|知道了|辛苦了|麻煩了"
                     r"|嗨|hi|hello|hey|吧|喔|囉|啦|唷"
+                    r"|please|pls|cheers|many thanks|kind regards|best regards|regards|best"
                     # a phone's sign-off names an ASCII device; \w would also take Chinese words
                     r"|sent from my [A-Za-z][A-Za-z0-9]*|從我的\s*[A-Za-z][A-Za-z0-9]*\s*傳送|get outlook for [A-Za-z][A-Za-z0-9]*"
                     r"|[~.…,、:)\s])*$", re.I)
@@ -938,6 +958,7 @@ def parse_reply(text, count, names=()):
     if asks(t):
         raise Unreadable("回覆裡有問句，我分不出這是決定還是問題")
     approve, reject, all_ok, all_no, said, talk = set(), set(), False, False, False, None
+    bare = False    # a bare "approved": the whole mail, but only when the reply says nothing else
     for clause in CLAUSE.split(t):
         c = clause.strip()
         if not c:
@@ -951,14 +972,15 @@ def parse_reply(text, count, names=()):
             m = SEG.match(c, pos)
             if not m:
                 break
-            word = re.sub(r"\s+", "", m.group(1))
-            if word == "全部核准":
+            if m.group(6):
+                bare = True
+            elif m.group(2):
                 all_ok = True
-            elif word == "全部退回":
+            elif m.group(3):
                 all_no = True
             else:
                 nums = set()
-                for a, b in ONE.findall(m.group(3)):
+                for a, b in ONE.findall(m.group(5)):
                     lo, hi = int(a), int(b or a)
                     if hi < lo or hi - lo > MAX_ROWS:
                         raise Unreadable("「%s」的範圍看不懂" % m.group(1).strip())
@@ -966,13 +988,17 @@ def parse_reply(text, count, names=()):
                 bad = sorted(x for x in nums if not 1 <= x <= count)
                 if bad:
                     raise Unreadable("編號 %s 不存在（這次只有 1–%d）" % ("、".join(map(str, bad)), count))
-                (approve if m.group(2) == "核准" else reject).update(nums)
+                (approve if APPROVES.match(m.group(4)) else reject).update(nums)
             pos = m.end()
         if pos == 0 or not polite(c[pos:], names):
             raise Unreadable("「%s」這句看不懂" % clip(c, 30))
         said = True
     if not said:
-        raise Unreadable("回覆裡沒有「核准」或「退回」")
+        raise Unreadable("回覆裡沒有「核准」或「退回」（英文寫 approve 或 reject 也可以）")
+    if bare and (approve or reject or all_no):
+        # "Approve 1 and 3. Approved." confirms 1 and 3; it never approves the rows it left out
+        raise Unreadable("「approved」單獨一句才代表全部核准，和編號寫在一起時我分不出要核准哪幾件")
+    all_ok = all_ok or bare
     if talk is not None and (approve or all_ok):
         raise Unreadable("除了核准和退回，還寫了「%s」，我不確定是不是有幾件要先排除" % clip(talk, 20))
     if all_ok and all_no:
@@ -990,8 +1016,8 @@ def parse_reply(text, count, names=()):
 
 # ── what apply writes in the thread ──────────────────────────────────────────
 def restate_body(reason, count):
-    return ("%s 這封回覆我讀不懂：%s。\n\n請再回覆一次，只寫核准、退回和編號，例如%s。編號是 1–%d，"
-            "沒寫到的編號不會套用。" % (MARKER, reason, GRAMMAR, count))
+    return ("%s 這封回覆我讀不懂：%s。\n\n請再回覆一次，只寫核准、退回和編號，例如%s；英文也可以，例如%s。"
+            "編號是 1–%d，沒寫到的編號不會套用。" % (MARKER, reason, GRAMMAR, GRAMMAR_EN, count))
 
 
 def confirm_body(ok, no, pending, when, live=False):
@@ -1715,6 +1741,61 @@ def selftest():
                        ("an item number is not a row number", "核准 1.03"),
                        ("words before the keyword", "好 全部核准")):
         unreadable(name, text, 5, me)
+    # SKB-179: the same grammar in English, any case, mixed with the Chinese
+    for name, text, want in (("Approve all (13 Dec, 2026-W50)", "Approve all", ([1, 2, 3, 4, 5], [])),
+                             ("approve all, lower case", "approve all", ([1, 2, 3, 4, 5], [])),
+                             ("APPROVE ALL with a full stop", "APPROVE ALL.", ([1, 2, 3, 4, 5], [])),
+                             ("Approved, alone", "Approved", ([1, 2, 3, 4, 5], [])),
+                             ("all approved", "All approved", ([1, 2, 3, 4, 5], [])),
+                             ("approve 1 3", "approve 1 3", ([1, 3], [])),
+                             ("approve 1, 3", "approve 1, 3", ([1, 3], [])),
+                             ("approve 1 and 3", "Approve 1 and 3", ([1, 3], [])),
+                             ("approved 1-3", "approved 1-3", ([1, 2, 3], [])),
+                             ("reject 2", "reject 2", ([], [2])),
+                             ("decline 2", "Decline 2", ([], [2])),
+                             ("rejected 2 and 4", "rejected 2 and 4", ([], [2, 4])),
+                             ("reject all", "Reject all", ([], [1, 2, 3, 4, 5])),
+                             ("approve all, reject 2", "Approve all, reject 2", ([1, 3, 4, 5], [2])),
+                             ("approve all, and decline 2", "approve all, and decline 2", ([1, 3, 4, 5], [2])),
+                             ("two sentences", "Approve all. Reject 2.", ([1, 3, 4, 5], [2])),
+                             ("approve 1 and reject 2", "approve 1 and reject 2", ([1], [2])),
+                             ("English approve, Chinese reject", "Approve all 退回 2", ([1, 3, 4, 5], [2])),
+                             ("Chinese approve, English reject", "全部核准\nreject 2", ([1, 3, 4, 5], [2])),
+                             ("核准 then approve", "核准 1 approve 3", ([1, 3], [])),
+                             ("English thanks and a sign-off", "Approve all, thanks!\n\nBest,\nPeter", ([1, 2, 3, 4, 5], [])),
+                             ("please", "approve 1 3 please", ([1, 3], [])),
+                             ("a phone's sign-off", "Approve all\n\nSent from my iPhone", ([1, 2, 3, 4, 5], []))):
+        reads(name, text, 5, want, me)
+    # each of these withholds, hedges, asks or names nothing; and a number both ways stays refused
+    for name, text in (("approve, alone", "approve"),
+                       ("Approved beside numbers (SKB-179 review)", "Approve 1 and 3.\nApproved."),
+                       ("Approved after numbers on one line", "approve 1 3 approved"),
+                       ("Approved above numbers", "Approved!\nApprove 1 3"),
+                       ("Approved as a sign-off under numbers", "approve 1 3\n\nApproved\nPeter Tu"),
+                       ("Approved beside a rejection", "Approved\nreject 2"),
+                       ("Rejected, alone", "Rejected"),
+                       ("the same number both ways", "approve 1 reject 1"),
+                       ("both ways across the languages", "核准 2\nreject 2"),
+                       ("approve all and reject all", "approve all\nreject all"),
+                       ("except", "approve all except 2"),
+                       ("but", "Approve all but 2"),
+                       ("but not, after a full stop", "approve all. but not 2"),
+                       ("not approved", "Not approved."),
+                       ("disapprove", "disapprove 2"),
+                       ("words before the keyword", "I approve all"),
+                       ("ok before the keyword", "OK approve all"),
+                       ("a number with no keyword after and", "approve all and 2"),
+                       ("an English numeral", "approve one and three"),
+                       ("a hold on its own line", "Approve all\nhold 2 until Bob is back"),
+                       ("a question", "Approve all?"),
+                       ("a hedge", "Looks good, approve all I guess"),
+                       ("an item number", "approve 1.03"),
+                       ("out of range", "approve 6"),
+                       ("no keyword at all", "Looks good, go ahead")):
+        unreadable(name, text, 5, me)
+    reads("a signature that declines liability is still cut", "全部核准\n\n[image: Example]\nPeter Tu\nWe accept no rejections",
+          5, ([1, 2, 3, 4, 5], []), me)
+    check("restate request: both languages' words", all(w in restate_body("x", 3) for w in (GRAMMAR, GRAMMAR_EN)), True)
     check("instruction: thanks alone is not", has_instruction("謝謝！\n\n-- \nPeter 0912", me), False)
     check("instruction: thanks and the owner's name is not", has_instruction("謝謝 Peter", me), False)
     check("instruction: a hedge is", has_instruction("等一下，先別套用"), True)
@@ -2338,6 +2419,33 @@ def selftest():
         fixed = apply_with(thread(R("除了 2 都核准"), asked, R("核准 1 3 4 5", "Sat, 17 Oct 2026 10:00:00 +0800")))
         check("a new reply after the request decides", (fixed["status"], fixed["approved"], fixed["pending"]),
               ("recheck", [1, 3, 4, 5], [2]))
+        # SKB-179, in the shape of the 2026-W50 thread: the owner's English reply, above Gmail's English
+        # attribution and the quoted 【週結】, was no answer; now it is read like 全部核准
+        quoted = "\r\n\r\nOn Thu, Oct 15, 2026 at 8:43 PM <%s> wrote:\r\n\r\n> 提案 …\r\n>\r\n" % owner
+        en = apply_with(thread(R("Approve all" + quoted)))
+        check("W50: Approve all decides, all approved", (en["status"], en["approved"], en["rejected"], en["pending"]),
+              ("recheck", [1, 2, 3, 4, 5], [], []))
+        en2 = apply_with(thread(R("Approve all" + quoted),
+                                R("全部核准\r\n\r\nOn Sun, Oct 18, 2026 at 9:39 AM Peter Tu <%s> wrote:\r\n\r\n> Approve all"
+                                  % owner + quoted.replace("> ", ">> "), "Sat, 17 Oct 2026 10:45:00 +0800")))
+        check("W50: the newest of the two replies decides", (en2["status"], en2["approved"], L.load_run(en2["dir"])["decided"]["reply"]),
+              ("recheck", [1, 2, 3, 4, 5], "<r3@x>"))
+        enr = apply_with(thread(R("approve 1, 3\r\nreject 2" + quoted)))
+        check("W50: English numbers and a rejection", (enr["approved"], enr["rejected"], enr["pending"]), ([1, 3], [2], [4, 5]))
+        # a reply in English that is still no answer is asked about once, in both languages, never left
+        # silent until the deadline
+        enu = apply_with(thread(R("Looks good, go ahead" + quoted)))
+        body = enu.get("send", {}).get("args", {}).get("body", "")
+        check("an unreadable English reply: one restate request in the thread",
+              (enu["status"], enu["delivered"], body.startswith(RESTATE_HEAD), GRAMMAR in body, GRAMMAR_EN in body),
+              ("waiting", "reply-unreadable", True, True, True))
+        a_sent(enu["dir"])
+        enu2 = apply_with(thread(R("Looks good, go ahead" + quoted)), keep=True)
+        check("an unreadable English reply: asked once, not again", (enu2["delivered"], "send" in enu2),
+              ("asked-to-restate", False))
+        enb = apply_with(thread(R("approve 2\r\nreject 2" + quoted)))
+        check("a number both approved and rejected in English: asked, not guessed", (enb["delivered"], "send" in enb),
+              ("reply-unreadable", True))
         # the decision: write the Proposals block, read it and the thread again, confirm, then write Updates
         th = thread(R("全部核准 退回 2\n\nOn Fri, Oct 16, 2026 Peter Tu wrote:\n> 提案"))
         if os.path.exists(dec):
@@ -2784,6 +2892,16 @@ def selftest():
 
 
 MUTATIONS = [
+    # SKB-179: the English grammar
+    ("English keywords not read", [('KEYWORD = re.compile(r"核准|退回|(?<![a-z])(?:approved?|reject(?:ed)?|declined?)(?![a-z])", re.I)',
+                                    'KEYWORD = re.compile(r"核准|退回")')]),
+    ("an English rejection read as an approval", [("(approve if APPROVES.match(m.group(4)) else reject)",
+                                                   '(approve if not m.group(4).startswith("退回") else reject)')]),
+    ("a bare approved beside numbers approves everything", [("    if bare and (approve or reject or all_no):", "    if False:")]),
+    ("a bare approve approves everything", [("|(approved(?![a-z])))\"", "|(approved?(?![a-z])))\"")]),
+    ("the restate request quotes the Chinese words alone", [("(MARKER, reason, GRAMMAR, GRAMMAR_EN, count)",
+                                                             "(MARKER, reason, GRAMMAR, GRAMMAR, count)")]),
+    ("any word joins two runs", [("{0,2}((%s)", "{0,2}(?:\\w+\\s*)?((%s)")]),
     ("a decision not stamped", [("    L.save_run(run)\n    stamp_decided(run, key, ok, no, now)\n", "    L.save_run(run)\n")]),
     ("a confirmation not stamped", [('        stamp_decided(run, "confirmed", ok, no, now)\n', "")]),
     # (name, [(old, new), ...]) — every pair is applied; each old text must occur exactly once

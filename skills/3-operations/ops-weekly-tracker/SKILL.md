@@ -54,7 +54,7 @@ it the same way (`ZYNKR_OPS_WEEKLY_SCRIPTS` overrides) and refuses a core of ano
 | When | Mode | What happens |
 |---|---|---|
 | Thu 20:00 → 23:00, Fri 08:00 → 11:00, after `tidy` | `propose` | Suggest this week's tracker changes from the Ledger's evidence; record them; mail the 【週結】 |
-| until Sun 22:00 Taipei | — | The owner replies: 「全部核准」 · 「核准 1 3」 · 「退回 2」 |
+| until Sun 22:00 Taipei | — | The owner replies: 「全部核准」 · 「核准 1 3」 · 「退回 2」, or the same in English: `Approve all` · `approve 1 3` · `reject 2` |
 | Fri 11:00 → Sun 17:00 | `apply` | Read the owner's reply, record each decision, confirm in the thread, then write the approved cells (live) |
 | Fri 11:00 → Sun 22:00, after `apply` (or from Sun 22:30 Taipei without it) | `snapshot` | Copy every Main Tracker item into the Ledger, once per ISO week |
 
@@ -257,9 +257,12 @@ a confirmation in the owner's name is not one. It needs no stamp from `propose`:
 **Rules for this mode.** The owner's newest reply that says anything beyond thanks decides, until
 the confirmation is in the thread; after it, replies change nothing. `Weeks` Q (applied) is written
 only after the confirmation, so a decision in the `Proposals` block without it is provisional and
-nothing reads it as applied. A row the reply does not name stays 未回覆 and is not applied. A reply
-that is unreadable, asks a question, or approves anything while saying more than thanks decides
-nothing and gets one restate request. Never write the Main Tracker in shadow mode. In live mode,
+nothing reads it as applied. A row the reply does not name stays 未回覆 and is not applied. The reply
+may be in Chinese, in English or in both, in any case (`SKB-179`): `approve all`, `approved` (as the whole
+reply), `approve 1 3`, `reject 2` and `decline 2` mean what 全部核准, 核准 1 3 and 退回 2 mean; a bare `approve`,
+like a bare 核准, names nothing. A reply that is unreadable, asks a question, names a number both ways, or approves anything
+while saying more than thanks decides nothing and gets one restate request, which quotes the words in
+both languages. Never write the Main Tracker in shadow mode. In live mode,
 write only what `live-plan` printed, in its order: never a cell of your own, never a refused write
 again in another shape. Never send anything except the `send` call `apply-decide` printed.
 
