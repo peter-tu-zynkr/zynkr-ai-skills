@@ -14,7 +14,7 @@ Notes content**; fall back to the title heuristics below.
 | `[0] Strategy & planning` | Company direction, product strategy, roadmap, OKRs, hiring direction (CTO/leadership), 30/60/90 planning |
 | `[1.0] Marketing` | Content writing, 內容策展, newsletter, Notion/Buffer publishing, NotebookLM repurposing, 流量變現 |
 | `[2.0] Sales & consult` | Sales process, 簡報故事線, product demos for prospects, consult/pilot sessions, 陌生開發 |
-| `[3.0] Operation process` | Internal SOPs / operations: 活動安排, 歸檔流程, taxonomy, follow-up, payment links, calendar ops, 履歷健檢步驟, 商業漏斗 |
+| `[3.0] Operation process` | Internal SOPs / operations: 活動安排, 歸檔流程, taxonomy, follow-up, payment links, calendar ops, 履歷健檢步驟, 商業漏斗 — for a team with no SOP folder outside the inbox (below). Where there is one, this folder takes nothing new |
 | `[4.0] Course design` | Course/lecture content, 寫作課, teaching material, 指令工程教學, Custom GPT 教學 modules |
 | `[5.0] Development knowledge` | Product/engineering knowledge: 資料結構, 設計方法論, FE/BE/DB 流程重構, 技術架構, input/process/output, MVP demos of the product |
 | `[5.1] Discovery & design` | Product discovery, user research, design exploration sessions |
@@ -27,6 +27,27 @@ Notes content**; fall back to the title heuristics below.
 | `[@] AI 職場應用八週陪跑` | The 8-week workplace-AI cohort program recordings |
 | `[@] 職涯升遷＋海外求職` | Career-progression / overseas job-search content |
 | `[@] SRT file` | Loose `.srt` subtitle files **only** when they have no parent video to ride along with |
+| `[5.0] 流程與 SOP` — **outside the inbox, optional** (below) | The same internal SOP recordings, for a team that keeps its process documents in a folder outside the inbox |
+
+## Outside the inbox: the SOP folder (optional)
+
+Some teams keep their process documents in a folder outside the recordings inbox and file internal
+SOP recordings (how one of their own processes runs) there, next to the documents. In this example
+taxonomy that folder is `[5.0] 流程與 SOP (Process & SOP)`, since 2026-12-20: the inbox's older
+`[3.0] Operation process` takes nothing new, and what is already in it stays. A team without such a
+folder leaves this section out and files SOP recordings in its process sub-folder (the `[3.0]` row
+above).
+
+The folder is not a child of the recordings root, so Step 1's listing does not show it. Step 1
+finds it by name at run time, never by id, with `mcp__google-workspace__search_drive_files`, query
+`name contains '<its name>' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
+(here `name contains '[5.0] 流程與 SOP'`). The same folder serves the Fireflies reconcile (Step 1b),
+the classification (Step 3) and the move (Step 5); the gate shows it as `<its name>（收件匣外）`.
+
+- **One match** → that folder.
+- **More than one** → Step 1b looks in each; ask at the gate which one to file into.
+- **None** → ask at the gate for its link, or whether this run files SOP recordings in the inbox's
+  process sub-folder.
 
 ## Title heuristics (fallback when there's no Notes Doc)
 
@@ -37,7 +58,7 @@ Notes content**; fall back to the title heuristics below.
 - 寫作課 / 寫作助理 / Custom GPT 教學 → `[4.0] Course design` (or `[@] AI Writing` if it's a livestream **replay**)
 - 技術架構 / 資料結構 / 流程重構 / 方法論 → `[5.0] Development knowledge`
 - NotebookLM / Buffer / Notion 內容 / 業配 / 電子報 → `[1.0] Marketing`
-- 歸檔 / taxonomy / SOP / follow up / 付款連結 / calendar → `[3.0] Operation process`
+- 歸檔 / taxonomy / SOP / follow up / 付款連結 / calendar → the SOP folder outside the inbox when the team keeps one (here `[5.0] 流程與 SOP`, above), else `[3.0] Operation process`
 - 公司方向 / 產品方向 / CTO / 30-60-90 → `[0] Strategy & planning`
 
 ## Confidence rubric

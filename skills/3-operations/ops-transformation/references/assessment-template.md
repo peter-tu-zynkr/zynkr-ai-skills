@@ -44,7 +44,7 @@ Step numbers issued here are permanent for the engagement (process-step-card.md 
 Placeholder guide (fill, then delete this comment block):
   {{COMPANY}} · {{PROCESS}}  the client company · the process assessed, short (e.g. 報價流程)
   {{TODAY}}                  YYYY-MM-DD
-  {{DEAL_URL}}               https://platform.zynkr.ai/deals/{deal_id}
+  {{DEAL_URL}}               https://crm.zynkr.ai/deals/{deal_id}
   {{PROCESS_BRIEF}}          PROCESS_BRIEF from Step 1, one or two sentences
   {{OUTCOME}}                what the client wants from the change: cost · speed · quality · scale
   SIPOC rows                 SIPOC_TABLE, one row per step; keep the `(assumed)` marks

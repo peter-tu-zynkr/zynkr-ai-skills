@@ -4,15 +4,19 @@
 
 Seven 備註 cells hold rich-text links, and any values write (modify_sheet_values) deletes them. So 備註 is
 the one write that goes through the raw Sheets API: this script reads the cell with its text-format
-runs, refuses unless the text is exactly what `proposals.py live-plan` saw, writes the old text plus
-one line with every old run kept and a plain run for the new line, and reads the cell back.
+runs, refuses unless the text is exactly the job's `expect` (what `proposals.py live-plan`, or the
+by-hand step below, read), writes the old text plus one line with every old run kept and a plain run
+for the new line, and reads the cell back.
 
-    notes_append.py --job JOB.json      the job live-plan wrote: spreadsheet_id, tab, cell (column M),
-                                        expect, line, account, config
+    notes_append.py --job JOB.json      the job live-plan (or the by-hand step) wrote: spreadsheet_id,
+                                        tab, cell (column M), expect, line, account, config
     notes_append.py --selftest | --mutate
 
-It runs only inside the apply beat (ZYNKR_OPS_WEEKLY_MODE=apply, which the runner exports). The tracker
-guard allows exactly this command there and refuses it in every other beat.
+It writes only in the apply mode (ZYNKR_OPS_WEEKLY_MODE=apply). The runner exports it for the apply
+beat, and the tracker guard allows exactly this command there and refuses it in every other beat.
+Outside the runner, SKILL.md's by-hand write-back after a sent recap (SKB-184) sets the mode on this
+one command, in the owner's own session, for a line the owner approved; its job has the same seven
+fields, and every refusal below applies to it unchanged.
 
 Credentials: the authorized-user OAuth file the Google Workspace MCP server keeps for the account
 (refresh_token, client_id, client_secret, token_uri), at `routine.sheets_credentials` in the config,

@@ -505,6 +505,11 @@ ZYNKR-OPS-WEEKLY-RESULT: mode=tidy week=2026-W45 status=failed delivered=none;sc
   `tidy_blocks.py --closed` returned, re-confirmed with `--expect` on fresh reads and verified with
   `--postcheck` after. A heading is never in such a range. The same gates remove the copied minutes,
   summary labels and stale stamps (`SKB-157`), which are the machine's lines anyway.
+- **One other skill writes this Doc, and its lines are the team's.** `ops-weekly-tracker`'s
+  *After a sent recap*, by hand in the owner's session, adds the bullets the owner approved from a
+  sent recap: top-level, under the next meeting's discussion heading, never in a 〔自動彙整〕 block.
+  Every mode here reads them as human lines: `tidy` never archives, re-types or carries one, and its
+  step 7 removes one from the new week only by that step's close rules.
 - **Never rebuild the Doc's skeleton.** Person chips cannot be created by Apps Script or the Docs REST
   API — only copied. Rebuilding loses the routing table. Copy, or do nothing.
 - **Never write to a past section.** If the target Thursday is behind the one this mode owns, stop and

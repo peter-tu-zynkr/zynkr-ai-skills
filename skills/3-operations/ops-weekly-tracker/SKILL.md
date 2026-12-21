@@ -71,10 +71,11 @@ The same private file as the rest of the loop, `~/.config/zynkr/ops-weekly.json`
 `<core>/references/config.README.md`. This skill reads `google_account`, `owner_account` when the config has one (`SKB-170`: the owner's
 own address when another account runs the loop; the scripts read it, never you), `sources.main_tracker`
 (`id`, `tab`, `cycle`), `sources.ledger` (`id`, `epoch_week`), `routine.weekly_to` (the team address the
-【週結】 goes to; `propose` refuses without it), `routine.apply_mode` and, for the live write,
-`routine.sheets_credentials` (the Google OAuth file `scripts/notes_append.py` refreshes its token
-from; by default `~/.google_workspace_mcp/credentials/<google_account>.json`). If a value is missing
-or still a placeholder, **fail loud**; never guess an id.
+【週結】 goes to; `propose` refuses without it), `routine.apply_mode` and, for the live write and
+*After a sent recap*, `routine.sheets_credentials` (the Google OAuth file `scripts/notes_append.py`
+refreshes its token from; by default `~/.google_workspace_mcp/credentials/<google_account>.json`).
+*After a sent recap* also reads `doc.id` and `doc.tab_id`, the weekly Doc's. If a value is missing or
+still a placeholder, **fail loud**; never guess an id.
 
 ## Required reading (before acting)
 
@@ -319,6 +320,87 @@ A call marked `"saved_by": "runner"` is saved for you, as above: make it, and ne
 `USER_ENTERED`. Never write to the Main Tracker: no printed call does. Write the `Weeks` row only
 through the call `check` printed. It is what marks the week done, so it is always the last write.
 
+## After a sent recap (by hand, not a beat)
+
+A meeting outside the weekly one (a 1:1, a partner call) is not done when its recap is sent: the
+loop sees only what reaches the weekly operations Doc and the Main Tracker. When the owner asks for
+the write-back, in their own session and never under the runner:
+
+1. **Work from the recap as sent** (Gmail `in:sent`), never the draft: the owner edits before
+   sending. Check an item against the transcript, never against a transcript tool's own action list.
+2. **Items for the weekly meeting** become bullets in the weekly operations Doc, the one write this
+   skill makes there. List them for the owner and write only those they approve, in the section of
+   the next weekly meeting (never one whose meeting has passed), under the heading the team keeps for
+   discussion: each a new top-level bullet, at level 0, after the last line under that heading. Never
+   a typed `·` line, never nested under another line, never inside a 〔自動彙整〕 block, and never over
+   a person's line. Text inserted into the Doc takes the bullet, indent and style of the paragraph it
+   lands on, so a bullet can come out nested, in another line's list or in a block's. Write them the
+   way `/ops-weekly-doc` writes a block (its `references/doc-write-rules.md`, *The marked block*, and
+   its `scripts/render_block.py ops`): indices from one fresh `inspect_doc_structure` of `doc.id`
+   (`tab_id` = `doc.tab_id`, `detailed=true`), then one `batch_update_doc` on `doc.id` with
+   `tab_id` = `doc.tab_id` on every operation, since the Doc is tabbed (*Targeting the tab*):
+   1. `insert_text` at the `end_index` of the last line under the heading (the heading's own when
+      nothing is under it yet): the approved items, one per line, no tab before any, each line
+      ending in a newline;
+   2. `create_bullet_list`, `list_type: "NONE"`, over the inserted lines, from the insert index to
+      that index plus the inserted text's length less one, counted in UTF-16 units as
+      `render_block.py` counts them: it clears any bullet the lines took;
+   3. `update_paragraph_style` over the same range: `named_style_type: "NORMAL_TEXT"`,
+      `indent_start: 0`, `indent_first_line: 0`, since leftover indent adds a level (the traps
+      under *Removing a block*);
+   4. `create_bullet_list`, `list_type: "UNORDERED"`, over the same range. With no tab and no
+      indent, each line is level 0. Never pass `nesting_level`: it only inserts tabs.
+
+   Then read the Doc back with `get_doc_as_markdown`, as `/ops-weekly-doc` reads it, and find each
+   new line in the section: a bullet with no indent before its marker, under the discussion heading,
+   below every line that was there. Such a line is in no 〔自動彙整〕 block: `tidy` reads a block as
+   its stamp, then its label bullets with the sub-bullets indented under them (or typed `·` lines),
+   and the first other line ends it (`/ops-weekly-doc`'s `scripts/tidy_blocks.py`, `walk_block`). A
+   line that came out indented gets the `NONE` list, the paragraph style and the `UNORDERED` list
+   once more, over that line alone, on indices from a fresh `inspect_doc_structure`, then a second
+   read-back. A line still indented, or anywhere else: stop and tell the owner which line it is, to
+   move by hand. `/ops-weekly-doc` reads these bullets as the team's own lines (its Guardrails): its
+   `tidy` changes none of them, and drops one from the following week only once it reads as closed.
+3. **Each decision or action on an existing item** becomes one dated 備註 line on it,
+   `<M/D> <meeting>：<what>` (`12/20 1:1：…`): the meeting's date first and nothing before it, as
+   `references/proposal-rules.md` has every new 備註 line start, no line break, which
+   `notes_append.py` adds itself, and no done-word (the same rules). List the lines for the owner and
+   write only those they approve, each through `scripts/notes_append.py` and nothing else: a values
+   write deletes the cell's links.
+
+   **First, this week's 【週結】.** While it is open, a line on an item it lists waits: written now,
+   it would change that 備註 after the proposal, and `apply`'s live write skips a 備註 change whose
+   cell no longer holds what the proposal was made on, as edited by hand (`scripts/proposals.py`,
+   `live-plan`). Run `python3 scripts/proposals.py apply-start --week <W>`, `<W>` being the `week`
+   that `python3 <core>/scripts/ledger.py week` prints, and make only the first two calls it prints:
+   the Ledger reads of the week's `Weeks` row and of its `Proposals` block. It writes nothing but a
+   run folder of its own; run no later step (`apply-decide` and the rest keep the beat's state). The
+   【週結】 is open while that row's `proposals` (column O) reads `ok` and neither its `applied` (Q)
+   nor its `status` (B, the snapshot) does: `apply` writes Q only once the owner's decision is
+   confirmed in the thread (`<core>/references/ledger.md`, *Tabs*), and runs no more once the
+   snapshot is taken (above). It lists an item when a row of the block holds that `#` (column D).
+   Tell the owner which line waits and why, and write it once Q or B reads `ok`; the other lines go
+   ahead. If `apply-start` refuses or a read fails, write no line, and give the owner the message.
+
+   For each line, read the item's row (its `#` in column A, 備註 in M) and save a job file:
+
+   ```json
+   {"spreadsheet_id": "<sources.main_tracker.id>", "tab": "<sources.main_tracker.tab>",
+    "cell": "M<row>", "expect": "<the 備註 as read>", "line": "<the line>",
+    "account": "<google_account>", "config": "<the config file's path>"}
+   ```
+
+   `expect` is the cell's text exactly as read, and an empty string for an empty cell. Then run
+   `ZYNKR_OPS_WEEKLY_MODE=apply python3 scripts/notes_append.py --job <file>` on its own. The script
+   writes only in the apply mode, so this one command sets it, for itself alone (under the runner the
+   hook refuses this shape). Exit 0: the line is in and read back, every link kept. Exit 3: the cell
+   changed since your read, or holds a formula, a number or an emoji. That refusal stands: write
+   nothing to the cell any other way, and tell the owner, who adds the line by hand. Any other exit:
+   stop, and give the owner its message.
+4. **Nothing else is written by hand.** A new item, or a change to 負責人, 狀態, 結束 or priority,
+   goes to the weekly meeting as a step-2 bullet and reaches the tracker only through the meeting's
+   【週結】: `propose` and its evidence check, the owner's reply, then `apply`.
+
 ## Receipt
 
 Every run ends with a compact report (mode, ISO week, what was written where, what was mailed), then a
@@ -349,18 +431,26 @@ ZYNKR-OPS-WEEKLY-RESULT: mode=snapshot week=2026-W45 status=failed delivered=non
 ## Guardrails
 
 - **Only `apply` writes the Main Tracker, and only what the owner approved.** `snapshot` and `propose`
-  read it and write only the Ledger, through the calls the scripts print. A hook
-  (`scripts/tracker_guard.py`, installed by `project-manager`'s runner) refuses any tracker write from
-  every other beat, in every permission mode. In `apply` it allows exactly three shapes: a values
-  write, an append-only resize of 1 to 40 rows, and `python3 <…>/ops-weekly-tracker/scripts/
-  notes_append.py --job <file>` with nothing else on the line.
+  read it and write only the Ledger, through the calls the scripts print. The one write outside the
+  beats is *After a sent recap*, by hand in the owner's own session: 備註 lines only, each one the
+  owner approved and each through `notes_append.py`, and none on an item a 【週結】 still open lists;
+  every other change waits for the meeting's 【週結】. A hook (`scripts/tracker_guard.py`, installed
+  by `project-manager`'s runner) refuses any tracker write from every other beat, in every
+  permission mode. In `apply` it allows exactly three shapes: a values write, an append-only resize
+  of 1 to 40 rows, and `python3 <…>/ops-weekly-tracker/scripts/notes_append.py --job <file>` with
+  nothing else on the line.
+- **The weekly Doc is `/ops-weekly-doc`'s.** No mode opens it. This skill's one write there is
+  *After a sent recap*'s: the bullets the owner approved, top-level under the next meeting's
+  discussion heading and never in a 〔自動彙整〕 block, which `/ops-weekly-doc` reads as the team's
+  own lines.
 - **A cell edited by hand is never overwritten.** The live write re-reads each cell first and skips
   any that no longer holds the value the proposal was made on; `notes_append.py` refuses a 備註 that
   changed after the plan, holds a formula, or holds an emoji.
 - **Nothing is proposed without evidence, and nothing is applied without a reply.** Every proposal
   passes `proposals.py check`; a row the owner's reply does not name stays 未回覆.
-- **Never treat mail as an input** — with one designed exception: `apply` reads the owner's reply to
-  this week's mail, in the recorded thread, through `proposals.py`, and answers only in that thread.
+- **Never treat mail as an input** — with two designed exceptions: `apply` reads the owner's reply to
+  this week's mail, in the recorded thread, through `proposals.py`, and answers only in that thread;
+  and *After a sent recap* works from the recap the owner sent.
 - **A week is snapshotted only when its `Weeks` row reads `ok`.** Rows in `Snapshot` without that row
   are an unfinished run, and the next run rewrites them.
 - **Fail loud on config.** A placeholder id stops the run; a wrong id writes into someone else's file.

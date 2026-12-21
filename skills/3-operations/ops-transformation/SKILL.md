@@ -51,7 +51,7 @@ The two documents carry the work across the sign-off, so the step numbers issued
 **Fixed facts** (client runs):
 - **Google account** for all Drive and Docs tools: `<your-google-workspace-account>`
 - **Projects parent folder** (where the numbered `[N]` client folders live): `engagement_types.客戶案.filing_home.folder_id` in `~/.config/zynkr/pm.json`, the file `/project-init` files from. Missing, or still a `<...>` placeholder → stop and say which key is unset
-- **CRM deal URL**: `https://platform.zynkr.ai/deals/{deal_id}`
+- **CRM deal URL**: `https://crm.zynkr.ai/deals/{deal_id}`
 
 ---
 

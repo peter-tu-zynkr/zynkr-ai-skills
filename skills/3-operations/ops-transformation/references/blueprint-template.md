@@ -56,7 +56,7 @@ Every card follows process-step-card.md §2; write `none` rather than leaving a 
 <!--
 Placeholder guide (fill, then delete this comment block):
   {{COMPANY}} · {{PROCESS}}     same as the [Assessment] this blueprint continues
-  {{TODAY}} · {{DEAL_URL}}      YYYY-MM-DD · https://platform.zynkr.ai/deals/{deal_id}
+  {{TODAY}} · {{DEAL_URL}}      YYYY-MM-DD · https://crm.zynkr.ai/deals/{deal_id}
   {{ASSESSMENT_LINK}}           [Assessment](<doc url>)
   {{BRD_LINK}} · {{BRD_VERSION}}  [BRD](<doc url>) · its version line, e.g. v1.0 (signed)
   {{OLD_NEW_MAP}}               the one-line old → new map of the last pass that renumbered, or `none`

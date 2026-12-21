@@ -28,7 +28,7 @@ npx skills add https://github.com/peter-tu-zynkr/zynkr-ai-skills --skill project
 
 ## 這個技能讀什麼（固定事實，不要再推導）
 
-- 知識來源：references/pm-knowledge-pack.md · v2 · sha256 5455518457db
+- 知識來源：references/pm-knowledge-pack.md · v2 · sha256 9529f0f16cbb
 - `references/pm-sources.md` §1 — 八個 PMO 正本 ID 與模板資料夾的正確名稱；§2 — `~/.config/zynkr/pm.json` adapter 契約；§2.1 — 逐鍵說明；§3 — 可直接複製的 `pm.json.example`
 - `references/pm-sheet-schema.json`（管控表分頁與標頭）· `references/pm-status-crosswalk.json`（五個軸），兩者都透過技能自帶的 `scripts/pm-schema.py` 讀，不用眼睛比對
 

@@ -71,15 +71,17 @@ This skill drafts into a Zynkr Atlas workspace it does not ship.
 The approve tools (`decide_version`, `publish_version`) are never this skill's to call, even when the
 token has them: a person decides every draft in Atlas.
 
-**The architecture canon (optional).** `references/architecture-principles.md` is the working copy
-of the company's architecture canon, and the skill works from the copy. Open the canon itself only
-when a judgment call turns on a principle the copy doesn't settle, or the user asks where a rule
-comes from. `<your-architecture-canon-doc>` is a company fact — read it
-from Atlas (`get_knowledge`, key `company.architecture-canon`, on the `zynkr-atlas` MCP server; the
-value is the `value:` line, and its `url:` line is the link). If Atlas cannot be reached, the key is
-missing, or there is no `value:` line, work from the local copy
-`references/architecture-principles.md` and say the canon was not read. Never open a link with the
-blank still in it.
+**The architecture canon.** Work from the company's architecture canon itself, read once per run
+through Atlas, not from this skill's copy of it. `<your-architecture-canon-doc>` is a company
+fact — read it from Atlas (`get_knowledge`, key `company.architecture-canon`, on the `zynkr-atlas`
+MCP server; the value is the `value:` line, and its `url:` line is the link). The value is the
+master file's Drive id (for Zynkr, `[5.1.1] Architecture principles guidebook` in the Drive folder
+*Workflow drawing conventions*): read the file with the Drive tools you have, such as
+`get_drive_file_content` on the `google-workspace` server. If Atlas cannot be reached, the key is
+missing, there is no `value:` line, or the file cannot be read, work from the fallback copy
+`references/architecture-principles.md` and say the canon was not read. Where the copy and the
+canon disagree, the canon wins: name the difference in the reply, so the copy can be brought up to
+date. Never open a link with the blank still in it.
 
 **The kit** needs `python3`, version 3.9 or newer, and nothing outside its standard library: a
 Mac's own `/usr/bin/python3` is enough.
@@ -93,8 +95,8 @@ references; read them so you can recover the *why* when a judgment call comes up
 
 | File | Read when |
 |---|---|
-| `references/architecture-principles.md` | Always: the FE/BE/DB three-layer model, the decision flow, golden rules, anti-patterns. |
-| `references/shape-color-principles.md` | When you need Shape × Color restated briefly (shape = what the step is; colour = who owns it and how it runs). |
+| The architecture canon (above); `references/architecture-principles.md` only when the canon could not be read | Always: the FE/BE/DB three-layer model, the decision flow, golden rules, anti-patterns. |
+| `references/shape-color-principles.md` | When you need Shape × Color restated briefly (shape = what the step is; colour = who owns it and how it runs). A copy: its master is `[5.1.2] Color & shape principles` in the same Drive folder, and the master wins. |
 | `references/encoding-table.md` | Always when you read, draft or edit: each encoding row, its step kind, its shape and its role in the colour registry. |
 | `references/scaffold.md` | Always when you draft: the flow-text scaffold — phases, the spine, plumbing, lanes by kind, columns and V14, titles. |
 | `references/page-drawing.md` | Always before a page drawing: what the standard drawing holds, the `page:` list that fills its cards, how its columns are made, and what to check when you look. |
@@ -325,8 +327,8 @@ A worked READ is in `references/worked-examples.md`.
 
 ## DRAFT — process description → flow text → page drawing or Atlas draft
 
-1. **Extract the layers** with the decision flow in `references/architecture-principles.md` §4.1,
-   step by step:
+1. **Extract the layers** with the canon's decision flow (§4.1; the same section of
+   `references/architecture-principles.md` when the canon could not be read), step by step:
    - Surface: front end external, front end internal, or not front end?
    - Execution: a person (HITL), fixed rules, or an LLM?
    - Persistence: a durable record, session-only context, or nothing?

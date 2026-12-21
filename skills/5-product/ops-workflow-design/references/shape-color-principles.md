@@ -1,5 +1,9 @@
 # Workflow visualization: Color & Shape principles
 
+> **A copy.** The master is `[5.1.2] Color & shape principles` in the Drive folder *Workflow drawing
+> conventions*, beside the architecture canon. Atlas has no key for it yet, so the skill reads this
+> copy; where the two disagree, the master wins.
+
 This document packages the **shape + color convention** used to map workflows and architecture consistently.
 
 It comes from the course material’s workflow redesign module (Shape & Color Convention).

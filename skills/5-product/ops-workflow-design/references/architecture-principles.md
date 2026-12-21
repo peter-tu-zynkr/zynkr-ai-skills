@@ -1,5 +1,10 @@
 # Architecture Principles & Knowledge (Guidebook)
 
+> **The fallback copy, not the source.** The master is `[5.1.1] Architecture principles guidebook`
+> in the Drive folder *Workflow drawing conventions*, which `/ops-workflow-design` reads through Atlas
+> (`company.architecture-canon`). Work from this copy only when the canon could not be read, and say
+> so. Where the two disagree, the master wins.
+
 > Purpose: A single reference to keep workflow / assistant architectures **navigable, consistent, auditable, and safe**—especially when combining **human surfaces, deterministic automation, LLM/agentic automation, durable state, ephemeral context, and RAG knowledge**.
 
 ---

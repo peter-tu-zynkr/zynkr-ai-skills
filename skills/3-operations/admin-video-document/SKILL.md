@@ -68,6 +68,19 @@ children into two buckets:
 Ignore two things outright: the Video Index spreadsheet itself, and any
 `application/vnd.google-apps.shortcut` items (shortcuts, not real files).
 
+**An SOP folder outside the inbox (optional).** A team that keeps its process documents in
+a folder outside the recordings root files internal SOP recordings there (in the example
+taxonomy, `[5.0] 流程與 SOP`). When `references/classification-guide.md` names one
+(*Outside the inbox*), find it now, by name and never by an id, with the search the guide
+gives, and keep it for Steps 1b, 3 and 5. Then list each folder the search finds to its
+end: a documents folder can hold more than one page of items, and can keep recordings in
+a sub-folder. Call `list_drive_items` with that folder as `folder_id` and `page_size = 200`;
+while a response carries a `nextPageToken`, call again with it as `page_token`, until one
+carries none. List each sub-folder among its children the same way, one level down. Every
+child found at either level is already filed, so Step 1b matches against them, and none of
+them is a filing candidate. Note what was not listed: a listing that stopped before its
+last page, and any folder inside a sub-folder, which is not opened.
+
 ### Step 1b — Reconcile against Fireflies
 
 Drive only sees meetings somebody remembered to save. Fireflies sees every meeting
@@ -78,8 +91,8 @@ recordings root. Sweep it once:
 mcp__fireflies__fireflies_get_transcripts(limit=50, fromDate="<window-start>", format="text")
 ```
 
-For each row, match against the loose files + existing sub-folders by **date +
-title**. Classify:
+For each row, match against the loose files, the existing sub-folders, and the
+SOP folder's children and its sub-folders' children (Step 1) by **date + title**. Classify:
 
 - **Matched** — a Drive recording exists. Attach the `transcriptId` so Step 6 can
   write the Fireflies permalink (`https://app.fireflies.ai/view/<id>`) into the
@@ -87,7 +100,9 @@ title**. Classify:
 - **Fireflies-only** — transcribed but never saved to Drive. These have **no file
   to move**, so they are an index-only row, not a filing candidate. Surface them
   in the Step 4 plan under a separate **「僅 Fireflies，無影片檔」** heading so Peter
-  sees the gap; never create a folder or fabricate a file for them.
+  sees the gap; never create a folder or fabricate a file for them. If Step 1 searched
+  for an SOP folder and found none, or noted part of it as not listed, say so above that
+  heading: a recording filed there earlier shows up under it.
 
 ⚠️ **Request budget.** The free plan allows **50 API requests per day** and every
 call spends one. This is **one** `fireflies_get_transcripts` call for the whole
@@ -127,8 +142,9 @@ Build **recording units** by grouping loose files on a *group key*:
 ## Step 3 — Classify each unit
 
 For each recording unit, decide the best-fit destination among the Step 1
-sub-folders. Use `references/classification-guide.md` for what each `[N]` folder
-is for and the title heuristics.
+sub-folders, or, for an internal SOP recording, the SOP folder Step 1 found
+outside the inbox, when the team keeps one. Use `references/classification-guide.md`
+for what each `[N]` folder is for and the title heuristics.
 
 1️⃣ **If the unit has a `- Notes by Gemini` Doc** → read it with
 `mcp__google-workspace__get_doc_content` (fall back to
