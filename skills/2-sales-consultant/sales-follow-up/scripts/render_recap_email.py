@@ -49,7 +49,7 @@ F_BODY = "'Noto Sans TC','PingFang TC','Microsoft JhengHei',Helvetica,Arial,sans
 F_DISPLAY = "'Space Grotesk','Noto Sans TC','PingFang TC',Helvetica,Arial,sans-serif"
 F_MONO = "'JetBrains Mono',Menlo,Consolas,monospace"
 
-BLOCK_TYPES = ("text", "quote", "flow", "pyramid", "timeline", "action", "options", "next_steps")
+BLOCK_TYPES = ("text", "quote", "flow", "pyramid", "timeline", "action", "options", "next_steps", "scorecard")
 
 
 class PayloadError(ValueError):
@@ -291,7 +291,16 @@ def b_next_steps(b):
     rows = []
     groups = b["groups"]
     for gi, g in enumerate(groups):
-        rows.append(f'<tr><td style="padding:0 0 6px;font-weight:600;font-size:14px;color:{INK};">{esc(g["owner"])}</td></tr>')
+        # SKB-185: a group may carry a short `meta` after its owner and one `link` on the right
+        meta = f'<span style="font-weight:400;color:{MUTE};"> · {esc(g["meta"])}</span>' if g.get("meta") else ""
+        owner = f'<td style="padding:0 0 6px;font-weight:600;font-size:14px;color:{INK};">{esc(g["owner"])}{meta}</td>'
+        if g.get("link"):
+            link = (f'<td align="right" style="padding:0 0 6px 12px;font-size:13px;white-space:nowrap;">'
+                    f'<a href="{esc(g["link"]["url"])}" style="color:{INK};text-decoration:underline;'
+                    f'text-decoration-color:{SAGE};">{esc(g["link"]["text"])}</a></td>')
+            rows.append("<tr><td>" + table(f"<tr>{owner}{link}</tr>") + "</td></tr>")
+        else:
+            rows.append(f"<tr>{owner}</tr>")
         for ii, item in enumerate(g["items"], 1):
             last_in_group = ii == len(g["items"])
             pad = "16px" if last_in_group and gi < len(groups) - 1 else ("0" if last_in_group else "8px")
@@ -304,9 +313,37 @@ def b_next_steps(b):
     return eyebrow(b.get("eyebrow"), bottom=12) + table("".join(rows), style="margin:0 0 28px;")
 
 
+def b_scorecard(b):
+    """SKB-185: actual against goal, one row each, with a 達成 / 未達 pill. No orange: the pill is a
+    state, not a decision."""
+    words = {"met": "達成", "missed": "未達", "none": "—", **(b.get("labels") or {})}
+    rows = []
+    for i, r in enumerate(b["rows"]):
+        top = "" if i == 0 else f"border-top:1px solid {LINE};"
+        met = r.get("met")
+        fill, ink, edge, word = ((SAGE_SOFT, INK, SAGE_SOFT, words["met"]) if met is True else
+                                 (PAPER, MUTE, LINE, words["missed"]) if met is False else
+                                 (PAPER, MUTE, LINE, words["none"]))
+        pill = (f'<span style="display:inline-block;padding:0 10px;border-radius:999px;border:1px solid {edge};'
+                f'background:{fill};color:{ink};font-size:12px;line-height:22px;white-space:nowrap;">{esc(word)}</span>')
+        goal = f'<span style="font-weight:400;color:{MUTE};"> / {esc(r["goal"])}</span>' if r.get("goal") else ""
+        rows.append(
+            f'<tr><td style="padding:9px 0;{top}font-size:14px;line-height:1.5;color:{INK};">{esc(r["label"])}</td>'
+            f'<td align="right" style="padding:9px 10px;{top}font-family:{F_DISPLAY};font-size:15px;font-weight:600;'
+            f'white-space:nowrap;color:{INK};">{esc(r["actual"])}{goal}</td>'
+            f'<td align="right" style="padding:9px 0;{top}width:1%;">{pill}</td></tr>'
+        )
+    card = (f'<td style="background:{RAISED};border:1px solid {LINE};border-radius:12px;padding:6px 18px 10px;">'
+            + table("".join(rows)) + "</td>")
+    cap = (f'<p style="margin:10px 0 0;font-size:13.5px;line-height:1.7;color:{MUTE};">{inline(b["caption"])}</p>'
+           if b.get("caption") else "")
+    return (eyebrow(b.get("eyebrow")) + heading(b.get("heading")) + table(f"<tr>{card}</tr>") + cap
+            + '<div style="height:30px;line-height:30px;">&nbsp;</div>')
+
+
 RENDER = {
     "text": b_text, "quote": b_quote, "flow": b_flow, "pyramid": b_pyramid, "timeline": b_timeline,
-    "action": b_action, "options": b_options, "next_steps": b_next_steps,
+    "action": b_action, "options": b_options, "next_steps": b_next_steps, "scorecard": b_scorecard,
 }
 
 
@@ -368,6 +405,17 @@ def validate(d):
             _need(g, f"{where}: next_steps needs groups")
             _need(all(x.get("owner") and x.get("items") for x in g),
                   f"{where}: every next-steps group names its owner and has items (no ownerless to-dos)")
+            for j, x in enumerate(g):
+                if x.get("link") is not None:
+                    _need(isinstance(x["link"], dict) and x["link"].get("text"), f"{where}.groups[{j}].link needs text")
+                    _https(x["link"].get("url"), f"{where}.groups[{j}].link")
+        elif t == "scorecard":
+            rows = b.get("rows") or []
+            _need(rows, f"{where}: scorecard needs rows")
+            _need(all(isinstance(r, dict) and r.get("label") and r.get("actual") not in (None, "") for r in rows),
+                  f"{where}: every scorecard row needs a label and an actual")
+            _need(all(r.get("met") in (True, False, None) for r in rows),
+                  f"{where}: a scorecard row's met is true, false or null")
     _need(actions <= 1, f"one orange button per mail: found {actions} action blocks")
     for p in [*(d.get("intro") or []), *(d.get("closing") or [])]:
         for url in re.findall(r"\]\(([^)]+)\)", str(p)):
@@ -483,7 +531,28 @@ def self_test():
             bad.append(why)
         except PayloadError:
             pass
-    checks["refuses: two orange · one-step flow · ownerless step · http link · unknown block"] = not bad
+    # SKB-185: the scorecard block and a next-steps group's meta and link
+    card = {**EXAMPLE, "blocks": [
+        {"type": "scorecard", "eyebrow": "上週對目標", "rows": [
+            {"label": "提案", "actual": "2", "goal": "1.25", "met": True},
+            {"label": "成交", "actual": "0", "goal": "0.5", "met": False},
+            {"label": "轉介", "actual": "0", "met": None}], "caption": "未設目標的項目算未達。"},
+        {"type": "next_steps", "groups": [{"owner": "Avery", "meta": "3 / 5", "items": ["x"],
+                                           "link": {"text": "週計畫", "url": "https://example.com/plan#plan-avery"}}]}]}
+    sc = build_html(card)
+    checks["scorecard: one row per goal, 達成 and 未達 pills"] = sc.count(">達成</span>") == 1 and sc.count(">未達</span>") == 1
+    checks["next steps: a group's meta and link render"] = "> · 3 / 5</span>" in sc and 'href="https://example.com/plan#plan-avery"' in sc
+    for broken, why in (
+        ({**EXAMPLE, "blocks": [{"type": "scorecard", "rows": [{"label": "x"}]}]}, "a scorecard row without an actual"),
+        ({**EXAMPLE, "blocks": [{"type": "next_steps", "groups": [{"owner": "a", "items": ["x"],
+                                                                   "link": {"text": "x", "url": "http://x"}}]}]}, "an http group link"),
+    ):
+        try:
+            build_html(broken)
+            bad.append(why)
+        except PayloadError:
+            pass
+    checks["refuses: two orange · one-step flow · ownerless step · http link · unknown block · bad scorecard row · http group link"] = not bad
     for name, ok in checks.items():
         print(("PASS  " if ok else "FAIL  ") + name)
     if bad:

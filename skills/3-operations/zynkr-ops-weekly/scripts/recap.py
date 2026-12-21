@@ -80,10 +80,21 @@ def pulse_query(account):
 
 
 PULSE_LINE = re.compile(r"^[\s>*•\-]*([A-Za-z][A-Za-z .'/-]{0,40}?) - (\d+) of (\d+) cooking:\s*(.+?)\s*$", re.M)
-# The Pulse is fetched as HTML and read one list item at a time: as text, Gmail's HTML-to-text gave the
-# routine's whole mail back as one line, so no `<name> - N of F cooking:` line ever matched (the 26 Oct
-# Pulse, SKB-091 review). A body with no list items is read line by line, as before.
+# The old Pulse was HTML only: as text, Gmail's HTML-to-text gave its whole mail back as one line, so no
+# `<name> - N of F cooking:` line ever matched (the 26 Oct Pulse, SKB-091 review), and it is read from the
+# HTML one list item at a time. From Mon 2027-01-04 the Pulse is a 繁體中文 HTML mail whose plain part keeps
+# the English lines (SKB-185), so each thread is fetched twice: as text, read first, and as HTML, read
+# when the text has no Pulse line. A body with no list items is read line by line.
 LIST_ITEM = re.compile(r"<li\b[^>]*>(.*?)</li>", re.S | re.I)
+# SKB-185: the plan page the Pulse links, on its own line above `Full report:`; only a claude.ai artifact.
+PULSE_PLAN = re.compile(r"^Weekly plan: (https://claude\.ai/(?:code/)?artifact/[A-Za-z0-9-]+)\s*$", re.M)
+
+
+def pulse_slug(name):
+    """A Pulse name's tab on the weekly plan page, `#plan-<slug>`. Keep it equal to sales-pulse's
+    `pulse_contract.slug` (SKB-185): lowercase, each run of anything but a-z and 0-9 one '-'."""
+    s = re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")
+    return s[:40].rstrip("-") or "member"
 # The first week whose 卡關 come from the Harvest (SKB-091: `collect` writes it from 2026-W45, and
 # nothing writes Reports after 2026-W44).
 HARVEST_FROM = "2026-W45"
@@ -336,9 +347,9 @@ def r_blocks(d):
 
 
 def r_pulse(d):
-    """The Pulse search result -> the threads to fetch, newest first, each once. `build` reads them in
-    turn and the first that passes `parse_pulse` wins, so a newer look-alike cannot hide the Pulse.
-    No Pulse is no failure: the recap goes out without the sales lines and says so."""
+    """The Pulse search result -> the threads to fetch, newest first, each once as text and once as HTML
+    (SKB-185). `build` reads them in turn and the first that passes `parse_pulse` wins, so a newer look-alike
+    cannot hide the Pulse. No Pulse is no failure: the recap goes out without the sales lines and says so."""
     run = load_run(d)
     if run.get("notice") is not False:
         raise Refuse(2, "run `recap.py blocks` first")
@@ -363,11 +374,15 @@ def r_pulse(d):
     ids = list(dict.fromkeys(ids))[:PULSE_THREADS]
     run["pulse"] = "fetched"
     run["pulse_files"] = ["pulse-%d.txt" % i for i in range(1, len(ids) + 1)]
+    run["pulse_html_files"] = ["pulse-%d.html.txt" % i for i in range(1, len(ids) + 1)]
     save_run(run)
-    return {"pulse": True, "calls": [ledger.call("get_gmail_thread_content",
-                                                 {"user_google_email": run["account"], "thread_id": t,
-                                                  "body_format": "html"},
-                                                 os.path.join(d, f)) for t, f in zip(ids, run["pulse_files"])]}
+    calls = []
+    for t, f, h in zip(ids, run["pulse_files"], run["pulse_html_files"]):
+        for fmt, name in (("text", f), ("html", h)):
+            calls.append(ledger.call("get_gmail_thread_content",
+                                     {"user_google_email": run["account"], "thread_id": t, "body_format": fmt},
+                                     os.path.join(d, name)))
+    return {"pulse": True, "calls": calls}
 
 
 def week_at(epoch, j):
@@ -417,10 +432,10 @@ def r_skills(d):
             "gone": len(ch["gone"]), "calls": skills.pr_calls(ch, d)}
 
 
-def parse_pulse(text, account):
-    """{name: (cooking, floor, [steps])} from the Pulse thread's first message, sent from an address on
-    the owner's own domain; None when the thread is not a Pulse or the first message came from anywhere
-    else."""
+def pulse_body(text, account):
+    """The Pulse thread's first message body, when the thread is a Pulse and that message was sent from an
+    address on the owner's own domain; None when the thread is not a Pulse or the first message came from
+    anywhere else."""
     m = re.search(r"^Subject: (.*)$", text, re.M)
     if not m or not m.group(1).strip().startswith(PULSE_SUBJECT):
         return None
@@ -436,6 +451,23 @@ def parse_pulse(text, account):
     local, _, dom = sender.rpartition("@")
     domain = pulse_domain(account)
     if not domain or not local or "@" in local or dom != domain:
+        return None
+    return body
+
+
+def pulse_plan_url(text, account):
+    """The weekly plan page the Pulse links (SKB-185): a claude.ai artifact on the Pulse's own
+    `Weekly plan:` line; None for an older Pulse, a thread that is not the Pulse, or any other link."""
+    m = PULSE_PLAN.search(pulse_body(text, account) or "")
+    return m.group(1) if m else None
+
+
+def parse_pulse(text, account):
+    """{name: (cooking, floor, [steps])} from the Pulse thread's first message, sent from an address on
+    the owner's own domain; None when the thread is not a Pulse or the first message came from anywhere
+    else."""
+    body = pulse_body(text, account)
+    if body is None:
         return None
     items = LIST_ITEM.findall(body)
     lines = [html.unescape(re.sub(r"<[^>]+>", "", x)) for x in items] if items else body.splitlines()
@@ -804,16 +836,26 @@ def r_build(d, today):
     changes = []
     if diff:
         changes = [c for c in diff["changed"] if not c["cosmetic"]]
-    pulse_state, pulse = run.get("pulse", "not-read"), None
+    pulse_state, pulse, pulse_links = run.get("pulse", "not-read"), None, {}
     if pulse_state == "fetched":
-        # newest first; the first thread that is a real Pulse wins, so a newer look-alike cannot hide it
-        found = None
-        for name in run.get("pulse_files") or ["pulse.txt"]:
-            found = parse_pulse(load_result(os.path.join(d, name)), ledger.owner_of(run))
+        # newest first; the first thread that is a real Pulse wins, so a newer look-alike cannot hide it.
+        # Each thread's text is read first (SKB-185: the plain part), its HTML when the text has no line.
+        found, text = None, ""
+        pulse_owner = ledger.owner_of(run)
+        html_files = run.get("pulse_html_files") or []
+        for i, name in enumerate(run.get("pulse_files") or ["pulse.txt"]):
+            text = load_result(os.path.join(d, name))
+            found = parse_pulse(text, pulse_owner)
+            if not found and i < len(html_files) and os.path.exists(os.path.join(d, html_files[i])):
+                found = parse_pulse(load_result(os.path.join(d, html_files[i])), pulse_owner)
             if found:
                 break
+        plan_url = pulse_plan_url(text, pulse_owner) if found else None
         pulse = found or None
         pulse_state = "found" if pulse else "unreadable"
+        if pulse and plan_url:
+            # SKB-185: each person's 業務 lines link to their tab of the weekly plan page
+            pulse_links = {person_of(run, n): "%s#plan-%s" % (plan_url, pulse_slug(n)) for n in pulse}
     facts = {"week": run["week"], "label": wb_label(run["week"]), "range": week_range(run["week"]),
              "today": today, "first_snapshot": prev is None, "items": names,
              "changes": changes, "added": diff["added"] if diff else [], "removed": diff["removed"] if diff else [],
@@ -829,6 +871,7 @@ def r_build(d, today):
                         "lines": skills.lines_for(run["skill_changes"], d) if run.get("skills") == "diffed" else []},
              "links": {"tracker": run["tracker_url"], "doc": run["doc_url"], "ledger": run["ledger_url"]}}
     facts["plan"], facts["plan_dropped"] = build_plan(run, names, decisions["actions"], facts, pulse, progress["people"])
+    facts["pulse_links"] = pulse_links
     facts["wording"] = build_wording(run, facts["plan"], pulse, harvest)
     json.dump(facts, open(os.path.join(d, "facts.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     run.update(built=True)
@@ -937,9 +980,12 @@ def render_html(facts, tldr, zh=None):
                 lines = [li(esc(x)) for x in e["lines"]] + ([li(esc(e["more"]))] if e["more"] else [])
                 o.append("<p>%s</p>%s" % (head, "<ul>%s</ul>" % "".join(lines) if lines else ""))
     o.append("<h3>這週的計畫</h3>")
+    links = facts.get("pulse_links") or {}
     for p in facts.get("plan", []):
-        o.append("<p><b>%s</b></p><ul>%s</ul>" % (esc(p["who"]), "".join(li(esc(plan_line(p, i, x)))
-                                                                         for i, x in enumerate(p["lines"]))))
+        tab = links.get(p["who"])
+        o.append("<p><b>%s</b></p><ul>%s</ul>" % (esc(p["who"]), "".join(
+            li(esc(plan_line(p, i, x)) + (' · <a href="%s">週計畫</a>' % esc(tab) if tab and x.startswith("業務：") else ""))
+            for i, x in enumerate(p["lines"]))))
     if not facts.get("plan"):
         o.append("<p>這週沒有排定的行動、到期或缺日期的項目</p>")
     if facts.get("pulse") != "found":
@@ -1358,7 +1404,10 @@ def selftest():
                         else "No messages found for query: '%s'" % q)
                     continue
                 if c["tool"].endswith("get_gmail_thread_content"):
-                    open(c["save"], "w", encoding="utf-8").write(pulses[int(c["args"]["thread_id"], 16) - 0x1a2b])
+                    one = pulses[int(c["args"]["thread_id"], 16) - 0x1a2b]
+                    # SKB-185: a thread may answer the text and the html fetch differently
+                    one = one.get(c["args"].get("body_format"), "") if isinstance(one, dict) else one
+                    open(c["save"], "w", encoding="utf-8").write(one)
                     continue
                 rng = c["args"]["range_name"]
                 tab, c0, r0, r1 = re.match(r"^(\w+)!([A-Z])(\d+):[A-Z](\d+)$", rng).groups()
@@ -1462,8 +1511,8 @@ def selftest():
             check("an unreadable wording.json stops render", "rendered", "refused")
         except Refuse as e:
             check("an unreadable wording.json stops render", e.code, 3)
-        check("the Pulse threads are fetched as HTML",
-              {c["args"].get("body_format") for c in r_pulse(stp["dir"])["calls"]}, {"html"})
+        check("each Pulse thread is fetched as text and as HTML (SKB-185)",
+              sorted(c["args"].get("body_format") for c in r_pulse(stp["dir"])["calls"]), ["html", "text"])
         # the 26 Oct Pulse as the html fetch returns it: one person per list item
         pulse_html = ("Thread ID: 1a2b\nSubject: Zynkr Sales Pulse - week of Oct 19 to Oct 25\nMessages: 1\n\n"
                       "=== Message 1 ===\nFrom: Zynkr CRM <pulse@example.com>\n\n"
@@ -1745,14 +1794,59 @@ def selftest():
         serve(stl["calls"], sheet)
         serve(r_blocks(stl["dir"])["calls"], sheet, [lookalike, pulse_ann])
         pl = r_pulse(stl["dir"])
-        check("every thread the search found is fetched, newest first", [c["args"]["thread_id"] for c in pl["calls"]],
-              ["1a2b", "1a2c"])
+        check("every thread the search found is fetched, newest first, as text then HTML",
+              [(c["args"]["thread_id"], c["args"]["body_format"]) for c in pl["calls"]],
+              [("1a2b", "text"), ("1a2b", "html"), ("1a2c", "text"), ("1a2c", "html")])
         serve(pl["calls"], sheet, [lookalike, pulse_ann])
         bl2 = r_build(stl["dir"], "2026-10-12")
         check("a newer look-alike does not hide the Pulse", (bl2["plan"], bl2["pulse"]), ({"Ann": 3}, "found"))
         bodyl = open(r_render(stl["dir"], None)["body_path"], encoding="utf-8").read()
         check("the look-alike's step never reaches the mail", ("業務：call Acme back" in bodyl, "deposit" in bodyl),
               (True, False))
+
+        # SKB-185: from Mon 2027-01-04 the Pulse is a 繁體中文 HTML mail; its plain part keeps the English lines
+        # and links the weekly plan page, and its HTML part has no line to read
+        plan_url = "https://claude.ai/artifact/00000000-0000-4000-8000-000000000000"
+        head = ("Thread ID: 1a2b\nSubject: Zynkr Sales Pulse - week of Oct 5 to Oct 11\nMessages: 1\n\n"
+                "=== Message 1 ===\nFrom: owner@example.com\n\n")
+        new_pulse = {"text": head + ("1 of 7 KPIs met for 2026-10-05 to 2026-10-11 (Asia/Taipei).\n\nNext step this week\n"
+                                     "Ann - 1 of 5 cooking: call Acme back\n\nWeekly plan: %s\n"
+                                     "Full report: https://crm.example.com/reports?tab=pulse&week=2026-10-05\n" % plan_url),
+                     "html": head + "<p>大家早，</p><table><tr><td><b>Ann</b></td><td>回電給 Acme</td></tr></table>"}
+        stn = r_start("2026-W42", cfgp, "2026-10-12T10:05:00+08:00", base=os.path.join(tmp, "runs-plan"))
+        serve(stn["calls"], sheet)
+        serve(r_blocks(stn["dir"])["calls"], sheet, [new_pulse])
+        serve(r_pulse(stn["dir"])["calls"], sheet, [new_pulse])
+        bn = r_build(stn["dir"], "2026-10-12")
+        check("the 繁體中文 Pulse is read from its plain part", (bn["plan"], bn["pulse"]), ({"Ann": 3}, "found"))
+        bodyn = open(r_render(stn["dir"], None)["body_path"], encoding="utf-8").read()
+        check("a Pulse step links to the person's tab of the weekly plan",
+              '業務：call Acme back · <a href="%s#plan-ann">週計畫</a>' % plan_url in bodyn, True)
+        check("only the Pulse's lines carry the plan link", bodyn.count("#plan-"), 1)
+        # the Pulse until 2026-12-28 is HTML only: as text it is one long line, read from its list items instead
+        old_pulse = {"text": head + ("1 of 7 KPIs met for 2026-10-05 to 2026-10-11 (Asia/Taipei). Next step this week "
+                                     "Ann - 1 of 5 cooking: call Acme back Full report: "
+                                     "https://crm.example.com/reports?tab=pulse&week=2026-10-05\n"),
+                     "html": head + "<p><b>Next step this week</b></p><ul><li>Ann - 1 of 5 cooking: call Acme back</li></ul>"}
+        sto = r_start("2026-W42", cfgp, "2026-10-12T10:05:00+08:00", base=os.path.join(tmp, "runs-oldpulse"))
+        serve(sto["calls"], sheet)
+        serve(r_blocks(sto["dir"])["calls"], sheet, [old_pulse])
+        serve(r_pulse(sto["dir"])["calls"], sheet, [old_pulse])
+        bo = r_build(sto["dir"], "2026-10-12")
+        bodyo = open(r_render(sto["dir"], None)["body_path"], encoding="utf-8").read()
+        check("an HTML-only Pulse is read from its HTML part, with no plan link",
+              (bo["plan"], bo["pulse"], "業務：call Acme back" in bodyo, "#plan-" in bodyo), ({"Ann": 3}, "found", True, False))
+        check("the plan link is read from the Pulse's own line", pulse_plan_url(new_pulse["text"], "owner@example.com"), plan_url)
+        check("the plan link is a claude.ai artifact, or none",
+              [pulse_plan_url(new_pulse["text"].replace(plan_url, u), "owner@example.com")
+               for u in ("https://evil.example.net/artifact/abc", "http://claude.ai/artifact/abc", plan_url + "?x=1")],
+              [None, None, None])
+        check("no plan link from a Pulse anyone else sent",
+              pulse_plan_url(new_pulse["text"].replace("From: owner@example.com", "From: eve@example.net"), "owner@example.com"),
+              None)
+        check("the tab is the Pulse name's slug, as sales-pulse makes it",
+              [pulse_slug(n) for n in ("Ann", "Ding Huan Wu", "kaywu", "Mia  Lin", "O'Neil", "")],
+              ["ann", "ding-huan-wu", "kaywu", "mia-lin", "o-neil", "member"])
         check("recap call-out in the team's words", "#1.10 item 1.10（Ann）— 結束日 9/30 已過 12 天" in body, True)
         check("recap call-outs grouped with a count", "逾期（1 件）" in body, True)
         check("no machine evidence in the mail", "overdue" in body, False)
@@ -2018,8 +2112,14 @@ MUTATIONS = [
                                                    "for a in range(first, first + 1, ledger.PAGE):      # 80 rows")]),
     ("the sent check wants the exact subject", [('"sent_check": sent_check(to, "【週報】%s 那週 —" % facts["label"])}',
                                                 '"sent_check": sent_check(to, subject)}')]),
-    ("the Pulse is fetched as text", [('"thread_id": t,\n                                                  "body_format": "html"},',
-                                       '"thread_id": t},')]),
+    ("the Pulse's text part is not fetched", [('for fmt, name in (("text", f), ("html", h)):', 'for fmt, name in (("html", h),):')]),
+    ("the Pulse's HTML part is not fetched", [('for fmt, name in (("text", f), ("html", h)):', 'for fmt, name in (("text", f),):')]),
+    ("an HTML-only Pulse's HTML part is never read", [("            if not found and i < len(html_files)",
+                                                       "            if False and i < len(html_files)")]),
+    ("the plan link taken from any https address", [(r"(https://claude\.ai/(?:code/)?artifact/[A-Za-z0-9-]+)", r"(https://\S+)")]),
+    ("the plan link read from a thread anyone sent", [('    m = PULSE_PLAN.search(pulse_body(text, account) or "")',
+                                                      '    m = PULSE_PLAN.search(text)')]),
+    ("a plan link on every plan line", [('if tab and x.startswith("業務：") else ""', 'if tab else ""')]),
     ("an HTML Pulse is read as lines", [("lines = [html.unescape(re.sub(r\"<[^>]+>\", \"\", x)) for x in items] if items else body.splitlines()",
                                          "lines = body.splitlines()")]),
     # the CRM's Pulse (from Mon 2026-11-02) is text/plain only: html mode hands back its text body
@@ -2074,7 +2174,7 @@ MUTATIONS = [
     ("the Pulse search result checked against the running account's domain",
      [('    query = pulse_query(ledger.owner_of(run))\n', '    query = pulse_query(run["account"])\n')]),
     ("the Pulse's sender checked against the running account's domain",
-     [('parse_pulse(load_result(os.path.join(d, name)), ledger.owner_of(run))', 'parse_pulse(load_result(os.path.join(d, name)), run["account"])')]),
+     [('        pulse_owner = ledger.owner_of(run)\n', '        pulse_owner = run["account"]\n')]),
     ("a 備註 printed whole again", [('    if column != "備註":\n', '    if True:\n')]),
     ("a 備註 split on ｜ only", [('NOTE_SPLIT = re.compile(r"[｜\\r\\n]+")', 'NOTE_SPLIT = re.compile(r"[｜]+")')]),
     ("a 備註 shows every entry, not the new ones", [('    added = [p for p in now if p not in was]', '    added = now')]),

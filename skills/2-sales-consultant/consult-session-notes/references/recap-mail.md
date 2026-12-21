@@ -79,7 +79,8 @@ is escaped.
 | `timeline` | `eyebrow?` `heading?` `intro?` `stages[2–5]{title, note?, highlight?}` `caption?` | The same work split by time instead |
 | `action` | `eyebrow?` `title?` `body?` `button{text, url}` `note?` | The one orange button (rule 3) |
 | `options` | `eyebrow?` `items[]{title, body?, link?{text, url}}` | Ways to go further: an event, a programme, a call |
-| `next_steps` | `eyebrow?` `groups[]{owner, items[]}` | Who does what next |
+| `next_steps` | `eyebrow?` `groups[]{owner, meta?, link?{text, url}, items[]}` | Who does what next. `meta` is a short note after the owner, `link` one link on the right (the Monday Sales Pulse links each person to their weekly plan) |
+| `scorecard` | `eyebrow?` `heading?` `rows[]{label, actual, goal?, met}` `labels?{met, missed, none}` `caption?` | Numbers against their goals, one row each, with a 達成 / 未達 pill (`met`: true, false or null for no goal). No orange: a state, not a decision |
 
 A worked payload is the built-in example in `render_recap_email.py` (`EXAMPLE`); run
 `python3 scripts/render_recap_email.py --self-test` to render it and check the invariants.

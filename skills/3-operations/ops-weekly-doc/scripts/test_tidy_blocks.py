@@ -1088,7 +1088,7 @@ HEADS19 = T.heading_keys(MD19, NAMES19)
 AGENDA = """\
 〔自動彙整 WB 10/26 · 10-29 09:00〕本週會議議程
 · 連續三週以上沒動 — Build financial model ↻23週
-· 這次要決定的事 — Bicky 交接 4 件事怎麼拍板 Drop 掉的那兩件不談
+· 這次要決定的事 — 甲 交接 4 件事怎麼拍板 Drop 掉的那兩件不談
 · 這週先不談 — LMS ↻21週"""
 COURSE = """\
 Claude Code 課程
@@ -1157,7 +1157,7 @@ STRUCT19 = structure(
     "Nov 5, 2026\n",                                          # 0
     "〔自動彙整 WB 10/26 · 10-29 09:00〕本週會議議程\n",            # 10
     "· 連續三週以上沒動 — Build financial model ↻23週\n",          # 20
-    "· 這次要決定的事 — Bicky 交接 4 件事怎麼拍板 Drop 掉的那兩件不談\n",  # 30
+    "· 這次要決定的事 — 甲 交接 4 件事怎麼拍板 Drop 掉的那兩件不談\n",  # 30
     "· 這週先不談 — LMS ↻21週\n",                               # 40
     "#Team update\n",                                         # 50
     "# Knowledge product \n",                                 # 60
