@@ -62,7 +62,7 @@ Branch by input type:
   ⚠️ `audio_url` / `video_url` come back empty on the free plan; text only. If the
   recap genuinely needs the media, fall back to the Video file branch.
 - **Already a transcript** → proceed to Step 3
-- **Video file** → transcribe locally or via the user's preferred ASR tool (suggest `whisper` or `training-lecture-transcript` skill for the cleanup pass)
+- **Video file** → get a transcript first: upload it to Fireflies if the plan allows it, or use the user's preferred ASR tool (`training-lecture-transcript` does the cleanup pass)
 - **Video URL** → ask the user to download or provide the transcript; this skill does not fetch external media
 
 Once you have raw transcript text:
