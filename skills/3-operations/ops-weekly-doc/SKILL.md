@@ -23,6 +23,7 @@ input: "A mode (sections, minutes or tidy) and the ISO week the runner passes as
 process: "Anchor on the runner's week and the target Thursday → read routing from the Doc's owner chips → read the week's evidence → write marked blocks only, through scripts that plan every range → read back and assert → receipt."
 output: "Each team's 〔自動彙整〕 block (done bullets put to the meeting), the minutes block and Decisions rows, and a tidied section without the closed bullets, next week's actions filled in."
 synergy: [zynkr-ops-weekly, ops-weekly-tracker, project-manager, project-minutes-sync, zynkr-gm]
+connectors: [google-docs, google-drive, google-sheets, fireflies]
 executed_by: internal-user
 house-style: bound
 

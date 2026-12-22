@@ -23,6 +23,7 @@ input: "A mode (propose, apply or snapshot) and the ISO week the runner passes a
 process: "Read the tracker and this week's Ledger blocks → propose changes that cite their evidence → record them before mailing the 【週結】 once → read the owner's reply → write only approved cells, re-reading each first → copy the tracker into the Ledger → receipt."
 output: "A Proposals and an Updates block in the Weekly Ledger, one 【週結】 mail and its confirmation, the approved Main Tracker cells, and the week's Snapshot block."
 synergy: [zynkr-ops-weekly, ops-weekly-doc, project-manager, planning-tracker-sync, zynkr-gm]
+connectors: [google-sheets, gmail, google-docs, google-drive]
 executed_by: internal-user
 house-style: bound
 

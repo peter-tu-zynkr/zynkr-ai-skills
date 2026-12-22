@@ -14,6 +14,7 @@ output: "A dated [會前準備] note on the deal (hypotheses, question list with
 synergy: ["sales-research", "sales-discovery", "sales-follow-up", "sales-manager"]
 handoff: ["sales-discovery"]
 reads: ["sales.sop-discovery-call", "company.sales-pipeline-rules"]
+connectors: ["zynkr", "gmail", "google-calendar", "google-drive"]
 house-style: bound
 ---
 
