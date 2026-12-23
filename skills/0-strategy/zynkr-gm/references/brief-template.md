@@ -244,7 +244,7 @@ row's class as `—`, write `ask the owner` for how it would be filled, and add 
 depend on the map.
 
 Cloud runs: CRM/accounting-backed metrics are marked `(not readable on a scheduled run)`. For the
-CRM-backed sales metrics, follow it with `pulse for <week>: N of 7 met`, linked to the pulse page,
+CRM-backed sales metrics, follow it with `pulse for <week>: N of M met`, linked to the pulse page,
 when a sales pulse mail was found.
 
 ## 06 · Decisions register

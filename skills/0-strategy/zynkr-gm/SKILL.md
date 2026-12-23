@@ -266,7 +266,7 @@ subject starts with
 `sources.sales_pulse.subject_prefix` and ends with the week it reports. The Monday brief starts half
 an hour after the routine, so it usually reads that Monday's copy. Take the newest one in the last 8
 days and always name its week. Open it as plain text and read only two things:
-- the verdict line, `N of 7 KPIs met`;
+- the verdict line, `N of M KPIs met`, M being the KPIs that have a target (it was always 7 until `SKB-194`);
 - the "Next step this week" lines, one per salesperson: `<name> - N of F cooking: …`, F being the floor the pulse printed. The rule is
   defined in `sales-manager` (REVIEW, *The pipeline band*; its numbers are the Atlas policy `company.sales-pipeline-rules`).
 
@@ -275,7 +275,7 @@ Use them this way:
   name to a tracker owner only when it is unmistakable, and list any other pulse line under the
   block as it stands.
 - block 05: CRM-backed sales metrics still read `(not readable on a scheduled run)`, followed by
-  `pulse for <week>: N of 7 met`, linked to the mail's own `Full report:` URL only when it starts with
+  `pulse for <week>: N of M met`, both numbers copied from the verdict line, linked to the mail's own `Full report:` URL only when it starts with
   `sources.sales_pulse.page_url` followed by `&week=` (the CRM tab for that week), else to `page_url`.
 - block 08: which week's pulse was read, or `no sales pulse in the last 8 days`.
 
