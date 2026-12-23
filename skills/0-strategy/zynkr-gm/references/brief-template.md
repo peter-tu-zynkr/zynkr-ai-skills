@@ -264,8 +264,9 @@ The three promoted into block 01 appear here too, marked `→ see 01`, so the re
 
 ## 08 · Machine health
 
-- Routines: newest weekly livestream note date (flag if >8 days); this brief's own idempotency
-  result.
+- Routines: livestream curation, `curation ok (newest summary <date>)`, or for each note older than 8
+  days without one `no livestream summary for <series> · <date>`, or `curation not checked: <folder>`
+  for a folder that could not be read; this brief's own idempotency result.
 - The weekly project cycle, from last week's `Weeks` row in the Ledger: one line naming each beat
   that recorded (`snapshot` · `collect` · `minutes` · `propose` · `apply`; before 2026-W45 `snapshot` ·
   `rollup` · `decisions` · `propose` · `apply`) and each that did not.

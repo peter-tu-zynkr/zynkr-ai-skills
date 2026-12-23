@@ -136,7 +136,7 @@ with a leftovers list of what the API refused.
 Read `./references/planning-sources.md`. Take the `cycle` (`H1` / `H2` / `YE`) and any
 ID overrides from the user; default to §A. Print one block before doing anything else:
 `Cycle: <H1|H2|YE> <year> · Tracker: <ID> (SOR tab gid <n>) · Suite: integrated plan
-<ID> · LOB Docs 1.0…8.0 (<n> resolved) · OKR & KPI Tracker <ID> · extra targets: <user
+<ID> · LOB Docs, one per L1 of the set (<n> resolved) · OKR & KPI Tracker <ID> · extra targets: <user
 list or none> · mode: new tabs (default) | overwrite`. If the user's cycle label and the
 tracker title disagree, stop and ask.
 

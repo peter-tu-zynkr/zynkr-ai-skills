@@ -23,6 +23,7 @@
 | `sources.finance_ledger` | also `runway_read.one_off_ids`, the rows the GM ruled out of burn |
 | `sources.ledger` | also `epoch_week`. Copy both from zynkr-ops-weekly's config, and never change them here |
 | `sources.plan_docs` | one plan Doc per LOB. An open set: any keys, each with the Doc's `id`. The routine's prompt prints each key with its `id` and nothing else an entry holds. A retired Doc may keep its pointer under `<key>_archived`, which nothing reads |
+| `sources.livestream_upstream_folders` | one folder per livestream series, where its 直播筆記 notes are filed. An open set: the keys are curate-livestream-transcripts' series labels, each with the folder's `id`. The brief checks that every note there has its summary in `sources.livestream_notes_folder` |
 | `sources.sales_pulse` | `subject_prefix` and `page_url` of the weekly sales pulse mail |
 | `people` | tracker `負責人` name → email |
 | `routine` | the Monday routine: trigger id, cron, connectors, model, `subject_prefix` |

@@ -87,12 +87,11 @@ report-only, quotes evidence for every finding, and names owner + owning skill p
   (§5), the report Doc skeleton (§6), the 行動追蹤表 layout + colours (§7), the GM
   directory entry text (§8), the close-out shape (§9).
 - **LOB folder** — from `~/.claude/skills/admin-governance/references/lob-folder-map.md`
-  when admin-governance is installed. Its rows are labelled `0` · `1.0` · `2.0` · `3.0`
-  · `4.0` · `5 (SDLC, legacy)` · `5.0 (Product)` · `7 (People)` (three sibling folders)
-  · `8.0` — there is no `6.0` row (out of scope there). Match on the LOB's L1 number
-  (`5.0` → the `5.0 (Product)` row, never the legacy `5` row; `7.0` → `7 (People)`);
-  the map may lag a rename. Not installed / no row / name mismatch → the user supplies
-  the folder ID.
+  when admin-governance is installed. Its rows are the nine 2027 departments (`Dept` `0`
+  … `8`), each with its Drive folder; its `Local path` column still carries the 2026
+  numbers. Match a 2027 LOB on `Dept` and a 2026 LOB on `Local path` (checklist §1); never
+  a 2026 number on `Dept`, because `3` is Consult there and Operations in 2026. Not
+  installed / no row / name mismatch → the user supplies the folder ID.
 - **Google account** for every `google-workspace` call: the one in the sources header,
   unless the user overrides.
 - **Tool gotchas** (tabbed Docs · folder placement · shortcuts · tables · listing
@@ -138,13 +137,12 @@ YYYY-MM-DD`. If the user's cycle label and the tracker title disagree, stop and 
 ### Step 1 — Resolve the LOB, its folder, plan Doc and tracker rows
 
 - **Folder** — read `~/.claude/skills/admin-governance/references/lob-folder-map.md`
-  if it exists (admin-governance's documented install path); match the row by L1
-  number per Fixed facts (`5.0` → `5.0 (Product)`, `7.0` → `7 (People)`, `6.0` has no
-  row) and take every folder ID on it. Not installed, no row, or the returned folder
-  name does not match the LOB (pack §2: 5.0 was re-scoped) → ask for the folder ID; do
-  not search Drive by name and assume. Several folders on one row → inventory each;
-  the **target folder** for the two new files is the first folder on the row (the `[N]`
-  parent) unless the user names another.
+  if it exists (admin-governance's documented install path); match the row per Fixed
+  facts and take its department folder. Not installed, no row, or the returned folder
+  name does not match the LOB → ask for the folder ID; do not search Drive by name and
+  assume. A 2026 LOB on two rows (`2.0`) → inventory both folders; the **target folder**
+  for the two new files is the department folder of the first row (the `[N]` parent)
+  unless the user names another.
 - **Plan Doc** — sources §A per-LOB row; 6.0 → `get_drive_file_permissions` on the
   shortcut returns the TARGET's metadata — take its `ID:` line. `inspect_doc_structure` reveals tabs; note the
   TITLE of the tab holding the plan body (`get_doc_as_markdown` has no `tab_id` — it

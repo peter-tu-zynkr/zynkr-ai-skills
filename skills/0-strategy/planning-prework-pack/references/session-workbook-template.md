@@ -77,27 +77,30 @@ row 2 header:
 
 `LOB · Owner · Mandate · Looking back — what we delivered (<prev cycle>) · Looking forward — where we want to be (<cycle>) · KPIs / targets (<cycle> exit) · Top risk`
 
-Exactly 8 body rows, `1.0` … `8.0`, names from pack §2 (L1 numbers never change).
+One body row per L1 of the cycle's set, in order, names from pack §2: eight rows, `1.0` …
+`8.0`, in a 2026 file; nine, `0.0` … `8.0`, in a 2027 file (the `YE` 2026 pack is one).
 Column sources:
 
 | Column | Source (mark it in the plan) |
 |---|---|
 | Owner | tracker 負責人 column for that L1's items (+ helpers); an L1 with no owner is written `（待補：no owner in tracker）` — never invented. `All` is not an owner: write the L1's named owners, then 「掛 All：n 項待認領」 (n = that L1's rows with 負責人 = `All`). A name flagged as departed (Read Me `Roster reality` / the user) is listed only after the SKILL.md Step 0.3 confirm |
 | Mandate | the LOB plan Doc's opening mandate paragraph (or its newest addendum) |
-| Looking back — delivered | bullets `• …`: tracker rows with 狀態 = `完成` for that L1 (quote `#` verbatim + the L1 from 主類別, e.g. `tracker #5.02 (L1 6.0)` — the `#` prefix is positional), plus 1:1 Doc WB entries in the window (quote the WB date), plus pasted CHANGELOG-style lists if the user gave them; each bullet carries its proof number or `（待補）`. `YE` header reads `Looking back — what we delivered (H1 + H2)`; when the tracker has 0 `完成` rows, fill from the fallbacks in SKILL.md Step 1.1 (`H1 回顧總結` · 年度計畫 digests · CHANGELOG lists · pasted) before writing `（待補）` |
+| Looking back — delivered | bullets `• …`: tracker rows with 狀態 = `完成` for that L1 (quote `#` verbatim + the L1 from 主類別, e.g. `tracker #5.02 (L1 6.0)` — the `#` prefix is positional; in a 2027 file, `(2026 L1 6.0)` under the department it crosses to, pack §2), plus 1:1 Doc WB entries in the window (quote the WB date), plus pasted CHANGELOG-style lists if the user gave them; each bullet carries its proof number or `（待補）`. `YE` header reads `Looking back — what we delivered (H1 + H2)`; when the tracker has 0 `完成` rows, fill from the fallbacks in SKILL.md Step 1.1 (`H1 回顧總結` · 年度計畫 digests · CHANGELOG lists · pasted) before writing `（待補）` |
 | Looking forward | bullets from the plan Doc's forward section / addendum + tracker `進行中` items |
 | KPIs / targets | numbers from the OKR & KPI Tracker `OKRs`/`KPI Dashboard` tabs or the plan Doc; every target quotes a number, or an OKR status-word target (`target: live (OKR row N)` when the row's target is a word and Actual is blank), or `（待補）` |
 | Top risk | the plan Doc's risk line; if absent, the C1–C4 constraint that bites this LOB hardest, labelled as the skill's suggestion |
 
 ### 1.4 `Laundry List + Eisenhower` — the candidate table
 
-Row 1 banner (`LAUNDRY LIST + EISENHOWER — every candidate initiative across all 8
-functions. Impact/Effort/Urgency/Importance + Eisenhower are SEEDS … not verdicts.`),
+Row 1 banner (`LAUNDRY LIST + EISENHOWER — every candidate initiative across all <8
+functions | 9 departments>. Impact/Effort/Urgency/Importance + Eisenhower are SEEDS … not
+verdicts.`),
 row 2 header:
 
 `# · LOB · Initiative · Qtr · Impact · Effort · Urgency · Importance · Eisenhower (seed) · Owner · Live decision →`
 
-- One row per candidate, grouped by L1 (`1.0 Marketing` … `8.0 Finance`), `#` running.
+- One row per candidate, grouped by L1 in the set's order (`1.0 Marketing` … `8.0 Finance`;
+  a 2027 file starts at `0.0 S&P`), `#` running.
 - Sources: plan Doc forward bullets + tracker rows with 狀態 ∈ {`未開始`, `進行中`}
   (quote tracker `#` in a trailing note if useful) + the user's additions.
 - `Qtr` vocabulary per cycle — `H1`: {`Q1` · `Q2` · `ongoing`} · `H2`: {`Q3` · `Q4` ·
@@ -145,8 +148,16 @@ Free-form grid, not a table:
 
 Slide order and the text blocks each one carries. Hand these to `/zynkr-slide` as the
 `欄位對映 (field-map)` of a template-fill request (template = the designed deck ID from
-`planning-sources.md` §A); if `zynkr-slide` is not installed, print the same 16 blocks
+`planning-sources.md` §A); if `zynkr-slide` is not installed, print the same blocks
 in the chat.
+
+**A 2027 file needs 17 slides.** The designed deck has eight one-pagers and the 2027 set
+nine departments, and `zynkr-slide` fills slides but never adds one. After the Step 2 yes,
+copy the deck into the hub folder, duplicate slide 14 in the copy
+(`batch_update_presentation` with a `duplicateObject` request on that slide's object ID),
+and hand the copy over as the template: one-pagers on 7–15, the seed on 16, the close on
+17. If the duplicate fails, hand over the first eight departments, print the ninth's text
+in the chat, and put the missing slide on the not-done list.
 
 | # | Slide | Text blocks to replace |
 |---|---|---|
@@ -156,7 +167,7 @@ in the chat.
 | 4 | Part 1 · Looking Back | 5 big-number tiles (value + caption; from the evidence pack / tracker / pasted numbers — `（待補）` tiles are allowed and say so) + `Beyond the numbers` 6 bullets (tracker 完成 highlights across LOBs) |
 | 5 | Part 2 · Looking Forward | 6 target tiles (value + caption; from OKR tracker / plan Docs) + one gating sentence (sequencing rule) |
 | 6 | Part 3 · the themes | 3–5 numbered theme cards (title + one line, each naming the C1–C4 it relieves) + the converge strip `Silent write → Round-robin → Eisenhower → founder-time gate → Owner + date → Cash pre-mortem` |
-| 7–14 | LOB one-pagers `1.0` … `8.0` | L1 number + name · `Owner: <role/name from tracker>` · `LOOKING BACK — DELIVERED` 3 bullets · `LOOKING FORWARD — <cycle>` 3 bullets · `FOCUS NOW — CANDIDATE INITIATIVES` 6 short items · the fixed strip `Do now · Schedule · Delegate · Drop` · footer `Full candidate list (Impact / Effort / U / I) lives in the Sheet.` — all pulled from §1.3 / §1.4 |
+| 7–14 | LOB one-pagers `1.0` … `8.0` (a 2027 file: 7–15, `0.0` … `8.0`) | L1 number + name · `Owner: <role/name from tracker>` · `LOOKING BACK — DELIVERED` 3 bullets · `LOOKING FORWARD — <cycle>` 3 bullets · `FOCUS NOW — CANDIDATE INITIATIVES` 6 short items · the fixed strip `Do now · Schedule · Delegate · Drop` · footer `Full candidate list (Impact / Effort / U / I) lives in the Sheet.` — all pulled from §1.3 / §1.4 |
 | 15 | Eisenhower seed | four quadrant lists (Do-now ★ lines · Schedule bullets `(+N more)` · Delegate · Drop/Defer) + the founder-time gate sentence — from §1.5 |
 | 16 | Close | 3 pass/fail lines · founder-time gate line · `NEXT STEPS` 4 bullets (RACI · re-home uncovered L1s · log gates with dates · cadence + mid-cycle reconvene) · closing line `Each person names their #1 commitment before leaving the room.` |
 
@@ -204,7 +215,7 @@ except the optional calendar event on explicit yes):
 - [ ] Meet link on the event; recording lands as a `Meeting records:` notice
 - [ ] Invite updated with the day agenda ~2.5 weeks out (planning block · lunch · team-building)
 - [ ] Pre-work Doc + workbook links sent to owners with the due date
-- [ ] Whiteboard supplies: 6–8 columns pre-drawn (one per L1 for to-be; one per person for as-is), 3 pen colours, stickies; the empty 2×2 + founder-time board for the break
+- [ ] Whiteboard supplies: 6–9 columns pre-drawn (one per L1 for to-be; one per person for as-is), 3 pen colours, stickies; the empty 2×2 + founder-time board for the break
 - [ ] Ops pre-writes the RACI template + decision-log skeleton (Close block)
 
 Invite text (zh-TW body; fill from the run):

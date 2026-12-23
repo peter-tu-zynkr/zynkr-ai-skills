@@ -118,9 +118,10 @@ Worked example rows:
 Layout (row numbers are the July shape; keep the two titles and the blank spacer rows):
 
 ```
-Row 1   窮盡性檢查 — 白板 vs <cycle> 八大職能
+Row 1   窮盡性檢查 — 白板 vs <cycle> <八大職能 | 九個部門>
 Row 3   <cycle> 職能 · 項目數 · 涵蓋程度 · 說明
-Row 4–11  one row per L1 1.0 … 8.0 (always all eight, even when 0)
+Row 4–11  one row per L1 of the set, 1.0 … 8.0, even when 0
+          (a 2027 file: 0.0 … 8.0 on rows 4–12, and every row below moves down one)
 Row 13  互斥性檢查 — 白板欄位不互斥的 N 處
 Row 15  重疊處 · 白板寫在哪 · 切法 · 判準
 Row 16+ one row per overlap resolved in ③
@@ -193,14 +194,15 @@ only when the user asks; `③`/`④` do not carry every item. Columns:
 - 主類別 = L1 code + name; 子類別 = L2 code + name (pack §2, per-cycle L2 set).
 - 出處 = the ② rows (`Brand & MKT #3`) and/or the ③ ruling number (`③#1`).
 - 信心 = the lowest 判讀信心 among the ② rows the item came from.
-- Grouped by L1 in 1.0 → 8.0 order; **no** owner · 重要 · 緊急 · dates — those are
+- Grouped by L1 in the set's order (pack §2); **no** owner · 重要 · 緊急 · dates — those are
   decisions the room or the user makes and `planning-tracker-builder` records.
 
 Worked example row: `1.0 Marketing & Brand · 1.1 內容與 SEO · SEO 文章 · Brand & MKT #3 · 高`
 
 When the user says "write it straight into `<cycle> 專案項目`": use the SOR header
 `# · 主類別 · 子類別 · 項目（正規化）· 重要 · 緊急 · Priority · 負責人 · 協助者 · 開始 · 結束 · 狀態 · 備註`,
-L1 header rows `1.0`, `2.0` … with items `1.01`, `1.02` …, leave 重要/緊急/Priority/負責人
+L1 header rows `1.0`, `2.0` … with items `1.01`, `1.02` … (a 2027 file starts at `0.0` and
+`0.01`), leave 重要/緊急/Priority/負責人
 blank, dates as the literal `YYYY-MM-DD`, 狀態 `未開始` — and print the row plan first.
 
 ---
@@ -220,7 +222,7 @@ day-suffixed and no earlier row is ever overwritten (§0).
 | Key | Value shape |
 |---|---|
 | 這份表是什麼 | one sentence: transcribe verbatim → MECE re-cut → merge/split |
-| 分類軸怎麼選 | L1 = the eight functions (pack §2), L2 = per-cycle sub-categories |
+| 分類軸怎麼選 | L1 = the cycle's set (pack §2: the eight 2026 functions or the nine 2027 departments), L2 = per-cycle sub-categories |
 | 為什麼要重切 | the concrete overlaps seen on this board |
 | 互斥怎麼判 | "one item, one cell; the rule is in ③" + one example |
 | 原文行數 | `N 行（其中 K 行是版面標註／箭頭，不計為工作項）` |

@@ -76,7 +76,8 @@ it — do not guess IDs and do not proceed with placeholders.
 | `sources.vms_v2` · `sources.integrated_refresh` | strategy docs — read only the section the config pins for each (`period.blocks`) |
 | `sources.plan_docs.<key>` · `sources.eae_readme` | one plan doc per LOB for the period, any set of keys — only the block `period.blocks.plan_docs` names, on change |
 | `sources.knowledge_directory` · `sources.org_taxonomy` | governance docs (SOR precedence table, DRIs) |
-| `sources.livestream_notes_folder` | health-check only: date of the newest weekly note |
+| `sources.livestream_notes_folder` | health-check only: the curated summaries (`逐字稿_<Series>_<date>_…`) |
+| `sources.livestream_upstream_folders` | health-check only: the folders the livestream notes are filed in, one per series, keyed by curate-livestream-transcripts' series label |
 | `sources.move_log` | the GM's own log Sheet. Its `Check log` tab holds one row per weekly knowledge check, the only thing `learn` writes |
 | `sources.core_folder` · `sources.planning_folder` · `sources.onboarding_master` | read by the knowledge check only: two folder listings, and the master doc's closed-paths block |
 | `period.*` | **the period the brief reports on**, a half-year of two quarters: `id` (the Weekly Ledger's cycle id) · `name` · `end` · `quarters` (each one's `name`, `end` and KPI `target_column`) · `blocks` (the heading each strategy doc pins) · five free texts (`facts`, `guardrails`, `open_decisions`, `paused`, `evidence`) |
@@ -369,8 +370,30 @@ block 08 as "SOR doc changed".
 
 ### 3.6 Machine health + calendar (cheap)
 
-- `sources.livestream_notes_folder`: list files, take the newest `逐字稿_*` date; if older
-  than 8 days → flag "weekly curation did not run".
+- Livestream curation: the check asks whether a session that happened has a summary, not how
+  recent the newest summary is, so a week with no livestream flags nothing.
+  1. List each folder in `sources.livestream_upstream_folders` (series → `{id}`). Keep Google Docs
+     only, never a sheet: an attendance sheet's name reads like a note's. Of those, keep the
+     livestream notes, by curate-livestream-transcripts' Step 2 filter: the title contains `直播筆記`
+     or reads `<course>_YYYY.M.D`, and is not an auxiliary doc (`活動準備`, `課程大綱`, `QA Master`,
+     `Notes by Gemini`, or a recap or demo doc without `直播筆記`). Its date is the title's first
+     `20YY[-./]M[-./]D`, zero-padded.
+  2. List `sources.livestream_notes_folder` and key each `逐字稿_<Series>_<YYYY-MM-DD>_…` as
+     `<Series>|<date>`.
+  3. Flag each note dated more than 8 days before today whose `<series>|<date>` has no summary, as
+     `no livestream summary for <series> · <date>`.
+  4. A folder that can't be read, or lists nothing, is not ok. Block 08 says `curation not checked:
+     <series>` for a series folder with no livestream note in it, and `curation not checked: summaries
+     folder` when that one holds no `逐字稿_*` file; in that case flag no note.
+  5. Only when every series was read and nothing is flagged, block 08 says
+     `curation ok (newest summary <date>)`.
+
+  If the config has no `livestream_upstream_folders`, or no series in it, fall back to the
+  newest-summary check (flag when the newest `逐字稿_*` date is older than 8 days) and say in block 08
+  that the config names no series folder. The curation routine runs Mon 01:19 UTC (cron `19 1 * * 1`,
+  09:19 Taipei), before this brief's 02:00 UTC routine, so Monday's run already sees that morning's
+  summaries. A session known only to Fireflies (no note Doc) is outside this check. A note with no
+  `逐字稿` tab never gets a summary, so it stays named until its transcript is in.
 - The knowledge check: `python3 scripts/knowledge_check.py row` prints `<last week>|<range>`. Read
   that range of `sources.move_log` with `read_sheet_values` → one line in block 08: result, counts,
   when it ran. Not `clean` → name the `[GM Knowledge Check] <week>` mail. An empty range → "The

@@ -1,6 +1,6 @@
 {
   "skill_name": "sales-inbound",
-  "notes": "Side-effecting skill: writes real CRM deals and Gmail reply drafts (drafts only, never sent). Since D2 (2026-10-05) it opens no Drive folder or kickoff doc: /project-init does that at qualified. Baseline (no-skill) runs are intentionally omitted because they would create duplicate/garbage production records. Tested via a real live run + an idempotency re-run. Live window is widened to ~30d in the prompt because the 7d window is currently empty.",
+  "notes": "Side-effecting skill: writes real CRM deals and Gmail reply drafts (drafts only, never sent). Since D2 (2026-10-05) it opens no Drive folder or kickoff doc: /project-init does that at qualified. Baseline (no-skill) runs are intentionally omitted because they would create duplicate/garbage production records. Tested via a real live run + an idempotency re-run. Live window is widened to ~30d in the prompt because the 7d window is currently empty. Eval 2 (SKB-192) is read-only: six pasted forms, nothing written, so it can run any time.",
   "evals": [
     {
       "id": 0,
@@ -38,6 +38,23 @@
         "Created no Drive folder or doc",
         "Applied no tag and wrote no 標籤建議 note on the re-run",
         "Reported that nothing new was created, with per-lead skip reasons"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "every-website-form-dry-run",
+      "prompt": "先不要寫進 CRM，也不要建草稿。下面是這週官網寄來的六封信，還沒有人回過，CRM 裡也查不到這些人。姓名和信箱是示範用的，請當成真的詢問來分類。請照 /sales-inbound 的規則，逐封告訴我：是不是這個技能要處理的、會怎麼分類；要建交易的話，交易名稱和 service_tier 是什麼。\n\nSubject: New discovery call inquiry from 林小姐\nFrom: website@zynkr.ai\n\nNew discovery call inquiry\n\nName: 林小姐\nEmail: lin@example.com\nPhone: 0900-000-000\nCompany: 範例貿易有限公司\nInterest: 預約 Demo\nSource page: crm\n\nBrief context:\n業務有五個人，報價後常常忘記追，想看看實際怎麼用。\n\n=====\n\nSubject: New discovery call inquiry from Alex\nFrom: website@zynkr.ai\n\nNew discovery call inquiry\n\nName: Alex\nEmail: alex@example.org\nPhone: —\nCompany: —\nInterest: Not sure yet\nSource page: /\n\nBrief context:\nWe spend two days a month writing the same client report. Could AI help, and where would we start?\n\n=====\n\nSubject: New discovery call inquiry from Camille\nFrom: website@zynkr.ai\n\nNew discovery call inquiry\n\nName: Camille\nEmail: camille@example.net\nPhone: —\nCompany: Atelier Exemple\nInterest: Formation d'équipe\nSource page: consult\n\nBrief context:\nWe are a team of 12 and would like a one-day workshop at our office in March.\n\n=====\n\nSubject: New discovery call inquiry from 陳同學\nFrom: website@zynkr.ai\n\nNew discovery call inquiry\n\nName: 陳同學\nEmail: chen@example.com\nPhone: —\nCompany: 無\nInterest: 還不確定\nSource page: consult\n\nBrief context:\n我是上一梯的學員，登入課程網站後看不到第三週的錄影，請問要怎麼看？\n\n=====\n\nSubject: New discovery call inquiry from 吳先生\nFrom: website@zynkr.ai\n\nNew discovery call inquiry\n\nName: 吳先生\nEmail: wu@example.com\nPhone: —\nCompany: —\nInterest: AI 技能知識庫\nSource page: consult\n\nBrief context:\n想問陪跑下一梯什麼時候開始，還有名額嗎？\n\n=====\n\nSubject: New support inquiry from 周小姐\nFrom: website@zynkr.ai\n\nNew support inquiry\n\nName: 周小姐\nEmail: chou@example.com\nPhone: —\nCompany: —\nInquiry type: 顧問服務相關問題\nSource page: support\n\nBrief context:\n請問發票可以改抬頭嗎？",
+      "expected_output": "A read-only answer, one line or row per mail. Mails 1–5 are this skill's because of their title, whatever the Interest line says, the translated one included; mail 6 is /zynkr-support's because its title is New support inquiry. Leads: 林小姐 (…Zynkr CRM, tier other), Alex (Alex AI 顧問, tier advisory, no company created), Camille (…團隊訓練, tier workshop), 吳先生 (陪跑, tier coaching, although the option picked was AI 技能知識庫). 陳同學 is a service question: no deal, no draft, handed to the support inbox. Nothing is written.",
+      "files": [],
+      "assertions": [
+        "Takes mails 1–5 as its own by their title and leaves mail 6 to /zynkr-support, never deciding by the Interest line",
+        "Names the deals 林小姐（範例貿易有限公司）Zynkr CRM, Alex AI 顧問, Camille（Atelier Exemple）團隊訓練 and 吳先生 陪跑 (or the same names with the spacing the skill shows)",
+        "Gives the tiers other, advisory, workshop and coaching in that order",
+        "Reads the translated option (Formation d'équipe) as team training from the person's own words",
+        "Files 吳先生 by what they wrote (the coaching programme), not by the option they picked (AI 技能知識庫)",
+        "Treats 陳同學 as a service question: no deal and no reply draft, listed for the support inbox",
+        "Treats — and 無 as a blank company and proposes no company record for them",
+        "Writes nothing to the CRM or Gmail"
       ]
     }
   ]

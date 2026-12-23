@@ -70,6 +70,7 @@ ROLE = {
     "okr_kpi_tracker": "OKR 與 KPI 表", "ops_heal_tracker": "營運修復表", "course_tracker": "課程專案管控表",
     "finance_ledger": "財務帳本", "vms_v2": "策略文件", "integrated_refresh": "整合策略文件", "eae_readme": "部門 README",
     "knowledge_directory": "知識目錄", "org_taxonomy": "組織分類", "livestream_notes_folder": "直播筆記資料夾",
+    "livestream_upstream_folders": "直播筆記的上游資料夾",
     "move_log": "GM 紀錄試算表", "core_folder": "核心資料夾", "planning_folder": "規劃資料夾",
     "onboarding_master": "入職母本", "plan_docs": "部門計畫文件", "routine": "週一的 routine", "config": "設定檔",
     "notes": "技能的期間筆記", "atlas": "Atlas", "period": "這一期",

@@ -31,6 +31,7 @@
 | Automation maturity assessment (optional pre-read) | `1o0pw1fT1TxbtiBI32vUvsmuSYxA2pKL6eO-9NjzYYyA` | 2026-06-07 |
 | GM Knowledge Directory (SOR precedence table; add new core docs here) | `1b0evfaAYwHunFUcBltUA1rH8N4nBxZ-jhi2ygGSQgCU` | any new planning Doc gets an entry + ⤴ backlink |
 | Inbound → Service SOP (from the deck punch-list) | `1VxkelEXUXmJffdNmWT4cmvxa6FGXPGEV_DK0vbtmiD4` | referenced by the plan |
+| Org Taxonomy v3 「[7.1] Org Taxonomy v3 — 2027 已核准」 | `1omLp1-I2fBpMZCfHoowqpKgcW2jv3ZLrHcteohux7Rk` | the source of the 2027 set in pack §2: approved 2026-11-07, in force from 2027. The 2026 version (v2) is a tab of 「[7.1] Org Taxonomy」 `1gPpa0sYlstg1BFmgmQgNHZqXuQC02igKCSL29O1omSA`; at year-end v3 becomes a tab there too, and this row changes with it |
 
 ## B · Standing evidence sources (read for looking-back and for weekly sync)
 

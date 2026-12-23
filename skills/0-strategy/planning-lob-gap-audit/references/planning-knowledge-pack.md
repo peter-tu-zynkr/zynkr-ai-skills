@@ -21,15 +21,27 @@
 | **Session** | The in-room offsite (~3 h) where the team looks back, looks forward, and converges on a project list. |
 | **Main Tracker** | The Google Sheet that is the **system of record (SOR)** for scope · priority · owner · dates · status of the cycle's projects. Tabs listed in §6. |
 | **Suite** | The satellite planning docs that must reconcile TO the tracker: the integrated plan Doc, the per-LOB plan Docs, the OKR & KPI Tracker Sheet, and the strategy Docs (VMS, product line, value ladder, taxonomy). |
-| **LOB** | Line of business = one of the eight functions in §2. Also called 職能. |
+| **LOB** | Line of business = one L1 in §2: a function in the 2026 set (職能), a department in the 2027 set (部門). |
 | **Owner / 協助者** | 負責人 (single accountable person) and helpers, as columns in the tracker. |
 | **P0–P3** | Priority derived from 重要 × 緊急 (§3). `P3` = 放棄 (dropped this cycle). |
 
 ---
 
-## 2 · The eight functions (L1) and their sub-categories (L2)
+## 2 · The functions (L1) and their sub-categories (L2), by year
 
-L1 numbering is fixed and shared with the H2 plan Docs and the `[N]` Drive folders. L2 sub-categories are **per-cycle** — the 2026-07 set is listed as the default; a new cycle may add or rename L2 rows, but must keep the L1 numbers.
+There are two L1 sets. **The year a file plans decides which one it uses:**
+
+| File | L1 set |
+|---|---|
+| `H1` / `H2` 2026: the tracker, the plan Docs, the weekly sync | **2026 set**, the eight functions `1.0`–`8.0` |
+| Any file that plans 2027 or later, the `YE` 2026 cycle included | **2027 set**, the nine departments `0.0`–`8.0` |
+
+- **One file, one set.** Its rows, headers and counts all come from that set. "Every L1", in this pack and in the skills, means every L1 of the file's set: eight in the 2026 set, nine in the 2027 set.
+- **2026 evidence in a 2027 file** (a delivered item, a plan-Doc line, a tracker row) goes under the department it crosses to in "2026 → 2027" below, and keeps its own number with the year beside it: `tracker #5.02 (2026 L1 6.0)`. One number can name different work in the two years: `3.0` is Operations in 2026 and Consult in 2027.
+- **Inside a set, the L1 numbers and their order are fixed.** L2 sub-categories are **per-cycle**: each table lists the default, and a new cycle may add or rename L2 rows.
+- The `[N]` Drive folders have carried the 2027 numbers since 2026-11-03. The H2 2026 plan Docs and tracker carry the 2026 ones.
+
+### The 2026 set: eight functions
 
 | L1 | Function | 2026-07 L2 sub-categories (default) |
 |---|---|---|
@@ -37,18 +49,53 @@ L1 numbering is fixed and shared with the H2 plan Docs and the `[N]` Drive folde
 | **2.0** | Sales & Consulting | 2.1 業務體系與流程 · 2.2 業務招募／誘因與 on-board · 2.3 陌生開發與 outreach · 2.4 機構・B2B 通路 · 2.5 外部業務講師 |
 | **3.0** | Operations | 3.1 基礎營運 · 3.2 講師供給 · 3.3 場次與排課 · 3.4 營運衡量 (Metrics) · 3.5 內部工具與知識資產 |
 | **4.0** | Knowledge Products & Training | 4.1 顧問與導入服務 · 4.2 培訓型服務 · 4.3 課程主題（內容 IP）· 4.4 內容型商品 · 4.5 商品階梯與定價 · 4.6 會員經營 |
-| **5.0** | Development Ops & Productization *(the July H2-plan label; the 2026-08 Org-Taxonomy v2 relabels 5 as 企業 AI 賦能與深度診斷 and moves platform work to 6.0)* | 5.1 流程 · 5.2 建置 · 5.3 GTM — often 0 items on a whiteboard; **flag emptiness, don't invent**. **Which taxonomy?** Default = the July L1 labels (they match the plan Docs and the tracker). If a cycle adopts v2, say so in the tracker README and remap 企業 AI 診斷／導入／流程設計 from 4.1 → 5.0 — never mix the two in one file. |
+| **5.0** | Development Ops & Productization *(the July H2-plan label; the 2026-08 Org-Taxonomy v2 relabels 5 as 企業 AI 賦能與深度診斷 and moves platform work to 6.0)* | 5.1 流程 · 5.2 建置 · 5.3 GTM — often 0 items on a whiteboard; **flag emptiness, don't invent**. **Which taxonomy?** Default = the July L1 labels (they match the plan Docs and the tracker). If a 2026 cycle adopts v2, say so in the tracker README and remap 企業 AI 診斷／導入／流程設計 from 4.1 → 5.0 — never mix the two in one file. |
 | **6.0** | Tech & Platform | 6.1 對外平台 · 6.2 內部平台／自動化 |
 | **7.0** | People & Talent | 7.1 目標與績效 (KPI) · 7.2 人才發展 (Onboarding · Training) |
 | **8.0** | Finance & Admin | 8.1 現金與 runway · 8.2 定價與護欄 · 8.3 法務與合約 — **also usually 0 items on a whiteboard; flag it** |
 
-Rules for classifying an item into L1/L2:
+### The 2027 set: nine departments
 
-- Classify by **what is produced**, not by who does it or which tool is used. Examples: 名單開發 → 1.3 (marketing produces the list; sales converts it) · a 講師 whose output is a 課 → 3.2, whose output is a 案子 → 2.5 · a 分潤系統 → 2.2 (purpose is sales incentive; the platform build is the means) · PM Skills → 4.3 (a course topic, not tech).
+Approved 2026-11-07, in force from 2027. The source is Org Taxonomy v3 (`planning-sources.md` §A). v3 writes the numbers `0`–`8`; a tracker writes them `0.0`–`8.0`, the form every script that reads it looks for. The third column is v3's list of work, shortened. Until a planning session names the L2 rows, number them in this order (`1.1 品牌與定位、夥伴背書`, `1.2 內容`, …) and say in the README that they are the default.
+
+| L1 | Department | Default L2, in order |
+|---|---|---|
+| **0.0** | S&P 策略與規劃 | 策略規劃（年度與半年、OKR／KPI）· 每週公司讀數 · 商務開發與合作夥伴 |
+| **1.0** | Marketing 行銷 | 品牌與定位、夥伴背書 · 內容（文章、SEO、電子報）· 社群與 LINE 群 · 活動的招生與宣傳 |
+| **2.0** | Sales 業務 | B2C 漏斗與 B2B 企業銷售 · 進線與陌生開發 · 探索會議、報價與提案 · 客戶帳戶（管線、續約、每月支援合約、加購）· 高 LTV 課程銷售 |
+| **3.0** | Consult 顧問 | 一對一診斷與顧問（AI、流程）· 深度診斷工作坊 · 跟班觀察、會談紀錄與逐字稿 · 解決方案規劃與 BRD · 企業五階段培育藍圖整案 *(v3 marks it 建議)* |
+| **4.0** | Training 培訓 | 教學設計與課綱、內容與教材製作 · 講師與交付 · 企業五階段培育藍圖的課程段 · 內部講師培養 · 線下場次的執行 |
+| **5.0** | Transform 流程優化 | 流程探勘與重新設計（客戶案）· 自動化可行性驗證 · SOP 設計 · 客服信箱與知識庫 |
+| **6.0** | Product 產品 | PM（決定與規格）· Eng（建置）· Prod Ops（發版與維運） |
+| **7.0** | HR 人資 | 招募與入職 · 目標與績效 · 發展與留任 · 離職交接 |
+| **8.0** | Finance 財務 | 財務（預算、報表、稅務、損益）· 會計與稽核 · 法務與合約 · 行政與辦公室管理 |
+
+- `9` is reserved for Legal and has no row. Legal work sits in 8.0.
+- **Operations is not a department in 2027.** Onboarding, skills, SOP and knowledge, defining success, reporting, improving (project management and governance included) and offboarding are work every department does for itself, so file such an item under the department it is for. Only the company-wide standard for one of them has a home of its own (v3 marks these 建議): onboarding and offboarding 7.0 · skills 6.0 · SOP, knowledge, reporting and project management 5.0 · defining success, improving and governance 0.0.
+
+### 2026 → 2027
+
+| 2026 L1 | 2027 | What goes elsewhere |
+|---|---|---|
+| 1.0 Marketing & Brand | 1.0 | — |
+| 2.0 Sales & Consulting | 2.0 | 顧問（診斷到 BRD）→ 3.0 |
+| 3.0 Operations | no single department | 3.4 公司指標 → 0.0 · LINE 群、3.3 活動的招生與宣傳 → 1.0 · 高 LTV 課程銷售 → 2.0 · 3.2 講師、3.3 場次執行 → 4.0 · SOP、客服信箱、3.5 知識資產 → 5.0 · 3.1 行政後勤 → 8.0 · 3.1 會議、專案管理、報表、講義 → the department it is for |
+| 4.0 Knowledge Products & Training | 4.0 | 4.1 顧問 → 3.0 · 4.1 導入 → 6.0 (its process design → 5.0) · the Learn platform → 6.0 |
+| 5.0 Development Ops & Productization | 5.0 and 6.0 | 5.1 流程 → 5.0 · 5.2 建置 → 6.0 · 5.3 GTM → the department that delivers it · under v2's label, 企業 AI 賦能與深度診斷 → 3.0 |
+| 6.0 Tech & Platform | 6.0 | — |
+| 7.0 People & Talent | 7.0 | — |
+| 8.0 Finance & Admin | 8.0 | — |
+
+- 0.0 S&P had no row in 2026, so nothing crosses to it but 公司指標.
+- **v3 does not place these. Ask which department takes them, never guess:** 2.4 機構・B2B 通路 (v3 has 商務開發與合作夥伴 in 0.0 and B2B 企業銷售 in 2.0) · 3.5 內部工具 · 4.4 內容型商品 · 4.5 商品階梯與定價 · 4.6 會員經營.
+
+### Classifying an item
+
+- Classify by **what is produced**, not by who does it or which tool is used. Examples (2026 codes): 名單開發 → 1.3 (marketing produces the list; sales converts it) · a 講師 whose output is a 課 → 3.2, whose output is a 案子 → 2.5 · a 分潤系統 → 2.2 (purpose is sales incentive; the platform build is the means) · PM Skills → 4.3 (a course topic, not tech).
 - Two look-alike items stay separate when they are different stages of one funnel (企業 AI 診斷 vs 導入), different targets (KPI = people · Metrics = business), or different directions (用 Zynkr internal dogfood = 3.5 · Expand Zynkr outward = 6.1).
 - Whiteboard columns are **not** MECE; the tracker is. Every re-cut is written down as a ruling (§5) so the room can dispute it.
 
-Coverage check (窮盡性): after classifying, count items per L1. Zero or ≤2 items in 5.0 / 6.0 / 8.0 is the normal failure mode of a brainstorm — report it as a **coverage gap**, and quote what that LOB's plan Doc says should have been there.
+Coverage check (窮盡性): after classifying, count items per L1. Zero or ≤2 items in 5.0 / 6.0 / 8.0 is the normal failure mode of a 2026-set brainstorm — report it as a **coverage gap**, and quote what that LOB's plan Doc says should have been there. The 2027 set has no such history yet, so report any of its nine at zero or ≤2 the same way.
 
 ---
 
@@ -116,7 +163,7 @@ Tabs, in order, as built 2026-07-26 → 07-28 (`planning-tracker-builder` reprod
 |---|---|---|
 | `README` | how the tracker was made: source (photo/transcript), method (transcribe → MECE re-cut → merge/split), counts, confidence, ⚠ coverage gaps, tab guide | two-column key · value |
 | `H1 回顧總結` (or `<cycle> 回顧總結`) | the retro table + 5 重點結論 on top | `# · 領域 · 類型 (做得好／可加強) · 項目 · 逐字稿重點 · 建議下一步` |
-| `H2 專案項目` (or `<cycle> 專案項目`) | the project list — **the SOR tab** | `# · 主類別 · 子類別 · 項目（正規化）· 重要 · 緊急 · Priority · 負責人 · 協助者 · 開始 · 結束 · 狀態 · 備註`; L1 header rows (`1.0`, `2.0`, …) with items numbered `1.01`, `1.02` … **The `#` prefix is positional (sequential by presence), the L1 number lives in the 主類別 text** — in the July tracker `#5.0x` rows are 主類別 `6.0 Tech & Platform` and `#6.0x` are `7.0 People & Talent`. Group by 主類別, quote `#` verbatim. `read_sheet_values` returns ≤50 rows per call — page the rest. |
+| `H2 專案項目` (or `<cycle> 專案項目`) | the project list — **the SOR tab** | `# · 主類別 · 子類別 · 項目（正規化）· 重要 · 緊急 · Priority · 負責人 · 協助者 · 開始 · 結束 · 狀態 · 備註`; L1 header rows (`1.0`, `2.0`, …) with items numbered `1.01`, `1.02` … **The `#` prefix is positional (sequential by presence), the L1 number lives in the 主類別 text** — in the July tracker `#5.0x` rows are 主類別 `6.0 Tech & Platform` and `#6.0x` are `7.0 People & Talent`. A 2027 tracker holds all nine L1 headers from the start, so its prefix is the department number: `0.0`, `0.01` … `8.0`. Group by 主類別, quote `#` verbatim. `read_sheet_values` returns ≤50 rows per call — page the rest. |
 | `專案項目小記` | pivot: count + % per priority; per-owner P0/P1/P2/total | small grid, formulas allowed |
 | `② 白板原文` | verbatim whiteboard transcription, column by column, pen colour noted | `# · 白板欄位 · 手寫原文 · 筆色 · 判讀信心 · 備註` (the live July header; `#` = running row number) |
 | `③ 去重與歸類決策` | every ruling that changed an item | `# · 決策 (合併／拆分／移欄／不合併／排除) · 項目 · 白板出處 · 歸到哪裡 · 判準／理由` |
@@ -129,6 +176,8 @@ Retro filter for a person's year (`planning-1on1-annual-digest`): sort every pas
 ---
 
 ## 7 · MECE rulings — the worked examples from 2026-07-27 (reuse as precedent)
+
+The codes are the 2026 set's. In a 2027 file the 判準 still holds; cross the code with §2's "2026 → 2027".
 
 | # | 決策 | 項目 | 判準 |
 |---|---|---|---|
@@ -168,6 +217,6 @@ Handwriting confidence: mark each transcribed line 高 / 中 / 低; anything 中
 ## 9 · What a skill in this family never does
 
 - Never invents numbers: proof numbers come from a source (tracker cell, Sheet, ledger, calendar count) or are written as `（待補）`.
-- Never sends mail — drafts only. Never edits the tracker's SOR tab without showing the diff first. Never renumbers L1.
+- Never sends mail — drafts only. Never edits the tracker's SOR tab without showing the diff first. Never renumbers an L1 inside its set: a 2026 number reaches a 2027 file only through §2's "2026 → 2027".
 - Never silently resolves handwriting or ambiguity — surfaces it.
 - Never assumes the roster: owners come from the tracker's 負責人 column or the user.

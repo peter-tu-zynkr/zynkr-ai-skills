@@ -334,8 +334,8 @@ retired, correct the row. If the word is not a skill name, accept it.
 To review. The config has a key the example config does not, so no part of the skill reads it.
 Remove it if it is left over from an earlier version, or accept it if it is kept on purpose. Three
 kinds of key are never reported: a note (it starts with `$` or `_`), a kept pointer (it ends in
-`_archived`), and any key under `sources.plan_docs`, which is an open set because each period
-brings its own LOBs.
+`_archived`), and any key in an open set: `sources.plan_docs`, because each period brings its own
+LOBs, and `sources.livestream_upstream_folders`, because each livestream series has its own folder.
 
 ## The log row, and the Monday brief
 

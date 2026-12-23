@@ -100,7 +100,7 @@ precedent, and flags the LOBs the room forgot instead of inventing items for the
 3. **Rulings are precedent; new rulings are written down.** Apply pack §7 #1–#17 where
    the case matches; every merge / split / move / keep-separate / exclude — matched or
    fresh — becomes a numbered row in `③`. No unrecorded re-cut.
-4. **Coverage check is mandatory.** Count items per L1 (all eight) into `④`; flag 0 /
+4. **Coverage check is mandatory.** Count items for every L1 of the set into `④`; flag 0 /
    thin LOBs as 覆蓋缺口 with a quote from that LOB's plan Doc (pack §2). Flag, never fill.
 5. **No owners, dates, priorities or numbers you did not hear.** Retro rows and the item
    list carry only what the transcript / board say; owners come later from the tracker's
@@ -123,8 +123,10 @@ precedent, and flags the LOBs the room forgot instead of inventing items for the
    on the board, the ② 白板欄位 label is that header text as written — board text is
    data, not an example payload. Only the schemas' worked examples and this file stay
    name-free.
-9. **Never renumber L1.** The eight L1 codes and their order are pack §2 fixed (pack §9);
-   a cycle may rename L2 rows (say so in the README) but `1.0 … 8.0` never move.
+9. **Never renumber L1.** The cycle's set (pack §2: eight functions in a 2026 file, nine
+   departments in a 2027 file) is fixed, codes and order (pack §9); a cycle may rename L2
+   rows (say so in the README). A session that plans 2027 is cut straight into the nine
+   departments, never into 2026 codes first.
 10. **One cycle, one file.** The sources §A tracker is a write target only when its cycle
    label matches the requested cycle (Step 0); any other cycle gets its own tracker
    (Step 5, after confirmation, or the builder's `fresh`) — never mix cycles in one SOR file.
@@ -199,15 +201,16 @@ line count and the count of 中/低 rows. **Do not normalise anything in this pa
    whether the board says 「投標」 or 「槓桿」) is applied **conditionally**: write it with
    `（待確認 ②#n）` in 判準／理由 and add that ②#n to the confirmation set — never let a
    guessed character silently decide a merge.
-3. Build `④` (schemas §3): 窮盡性 — all eight L1 with 項目數 · 涵蓋程度 · 說明; 互斥性 —
+3. Build `④` (schemas §3): 窮盡性 — every L1 of the set with 項目數 · 涵蓋程度 · 說明; 互斥性 —
    each overlap with 重疊處 · 白板寫在哪 · 切法 · 判準. For every L1 at 0 or thin (5.0 /
-   6.0 / 8.0 are the usual gaps, pack §2) open that LOB's plan Doc (sources §A) and
+   6.0 / 8.0 are the usual gaps in the 2026 set, pack §2) open that LOB's plan Doc (sources
+   §A; in a 2027 file, the 2026 plan Docs that cross to that department, pack §2) and
    quote what should have been there — the quote is the 說明. Prefer the newest dated
    addendum inside the Doc over its original body. If the sources §A entry is a Drive
    *shortcut*, `get_drive_file_permissions` returns the **target's** metadata — take the
    Doc ID from its `ID:` line and read that; name the resolved ID in the 說明.
 4. Emit the normalized item list `主類別 · 子類別 · 項目（正規化）· 出處 · 信心` (schemas
-   §5), grouped 1.0→8.0, no owner / 重要 / 緊急 / dates. Print 原文行數 → 正規化後項目 and
+   §5), grouped in the set's L1 order, no owner / 重要 / 緊急 / dates. Print 原文行數 → 正規化後項目 and
    the 合併 / 拆分 / 移欄 / 不合併 / 排除 group counts (they feed the README).
 
 ### Step 4 — Transcript pass → `<cycle> 回顧總結`
@@ -362,7 +365,7 @@ not filled. Then name the next command: `/planning-tracker-builder <tracker ID>`
 - Speaker attribution from an unlabelled block is heuristic; without a user-supplied map
   every retro row stays 未標示 and no quote is credited to a person.
 - Uses the pack §2 default L2 set; a cycle that renames L2 rows must say so (L1 numbers
-  never change). Coverage gaps are flagged with plan-Doc quotes, never filled.
+  never change inside a set). Coverage gaps are flagged with plan-Doc quotes, never filled.
 - Writes only the working tabs + README; owners, 重要×緊急, priorities, dates, pivot and
   SOR lint belong to `planning-tracker-builder`; weekly follow-up to
   `planning-tracker-sync`. No calendar or 1:1 artefact is touched; the mail is drafted only.

@@ -4,10 +4,10 @@ sheetId: "0.03"
 description: >-
   Build the BEFORE-THE-ROOM pack for a Zynkr planning session (H1 / H2 / YE):
   copy the session-workbook template Sheet and re-fill its five tabs for the
-  new cycle (Read Me · Agenda 8 blocks · Pre-work by LOB 8 rows · Laundry
+  new cycle (Read Me · Agenda 8 blocks · Pre-work by LOB · Laundry
   List + Eisenhower seeds · Eisenhower Matrix) from the Main Tracker, the OKR
   tracker, the per-LOB plan Docs and the 1:1 Docs; write per-owner one-pager
-  text blocks into a 「Pre-work — <cycle>」 Doc; hand a 16-slide template-fill
+  text blocks into a 「Pre-work — <cycle>」 Doc; hand a template-fill deck
   request to /zynkr-slide (or print the slide text if it is not installed);
   and print a logistics checklist + calendar-invite text. Trigger on
   /planning-prework-pack or when Peter says "準備 planning session 的會前資料",
@@ -28,7 +28,7 @@ visibility: public
 author: Peter Tu
 input: "Cycle label (H1/H2/YE) + session date; optional start time, 1:1 look-back weeks (default 8), pasted runway/shipped numbers, ID overrides (tracker, plan Docs, 1:1 Docs, hub)"
 process: "Resolve cycle + sources → gather evidence (tracker by owner/status, OKR tracker, plan-Doc addenda, 1:1 WB entries) → print tab-by-tab plan → on confirm copy template Sheet + fill 5 tabs → Pre-work Doc → deck request → logistics + invite → report"
-output: "Filled session workbook (5 tabs) + 「Pre-work — <cycle>」 Doc in the hub folder, a 16-slide deck request (or slide text), logistics checklist + invite text, and a not-done list"
+output: "Filled session workbook (5 tabs) + 「Pre-work — <cycle>」 Doc in the hub folder, a deck request (or slide text), logistics checklist + invite text, and a not-done list"
 synergy:
   - "zynkr-slide"
   - "planning-1on1-annual-digest"
@@ -70,15 +70,15 @@ the template workbook (sources §A), fills it, writes the per-owner Doc, hands t
 
 ## Fixed facts (read the references first)
 
-- `./references/planning-knowledge-pack.md` — cycle vocabulary (§1), the eight L1
-  functions (§2), priority rule + status strings (§3), C1–C4 frame + ground rules +
+- `./references/planning-knowledge-pack.md` — cycle vocabulary (§1), the L1 sets
+  by year (§2), priority rule + status strings (§3), C1–C4 frame + ground rules +
   pass/fail bar (§4), the 8-block runbook (§5), the family's never-do list (§9).
 - `./references/planning-sources.md` — every live ID: hub folder, Main Tracker (SOR tab
   gid), the **session workbook template** and the **designed deck** (§A), 1:1 Docs +
   Fireflies + calendar rhythm (§B), venue/logistics conventions (§C). IDs are never
   hard-coded in this body; a new cycle edits the sources file, not the skill.
 - `./references/session-workbook-template.md` — the exact tab names, banner rows,
-  column headers, cell vocab (`Do now`/`Schedule`/`Delegate`/`Drop`), the 16-slide field
+  column headers, cell vocab (`Do now`/`Schedule`/`Delegate`/`Drop`), the deck field
   map, the one-pager Doc shape and the invite text — the layouts this skill reproduces.
 - Google account for all `google-workspace` MCP calls: `<your-google-workspace-account>`; calendar via
   the `claude_ai_Google_Calendar` connector (sources header).
@@ -103,12 +103,15 @@ the template workbook (sources §A), fills it, writes the per-owner Doc, hands t
    <source>）`. Never estimate, never round up (pack §9).
 4. **No calendar event, no mail, no share** without an explicit yes on that exact
    action. Default deliverable for logistics is text in the chat.
-5. **L1 numbers 1.0–8.0 are fixed**; L2 rows may be added per cycle. Never renumber.
-6. **Empty LOBs are reported, not padded.** 5.0 / 6.0 / 8.0 with nothing to show get a
+5. **The L1 set follows the year planned** (pack §2): an `H1` / `H2` 2026 pack uses the
+   eight functions, a `YE` 2026 or 2027 pack the nine departments. Its numbers are fixed;
+   L2 rows may be added per cycle. Never renumber.
+6. **Empty LOBs are reported, not padded.** An L1 with nothing to show gets a
    `（待補）` row and a coverage-gap line quoting what their plan Doc says (pack §2).
 7. **Reads the tracker, 1:1 Docs, plan Docs and OKR tracker; never writes them.** Its
    only writes: the new workbook copy, the new Pre-work Doc, the deck copy that
-   `zynkr-slide` makes on this skill's behalf (Step 5), and (on yes) one event.
+   `zynkr-slide` makes on this skill's behalf, the 17-slide copy a 2027-set pack hands it
+   as the template (Step 5), and (on yes) one event.
 
 ---
 
@@ -137,9 +140,9 @@ the template workbook (sources §A), fills it, writes the per-owner Doc, hands t
 4. Print one block and continue only if it is right:
 
 ```
-Cycle: <H1|H2|YE> <year> · Session: <YYYY-MM-DD|TBD> <HH:MM> · Prev cycle: <label> · Pre-work due: <YYYY-MM-DD>
+Cycle: <H1|H2|YE> <year> · L1 set: <2026|2027> · Session: <YYYY-MM-DD|TBD> <HH:MM> · Prev cycle: <label> · Pre-work due: <YYYY-MM-DD>
 Template workbook: <id> · Template deck: <id> · Hub folder: <id>
-Tracker: <id> (SOR tab gid <gid>) · OKR tracker: <id> · Plan Docs: 1.0…8.0 <ids>
+Tracker: <id> (SOR tab gid <gid>) · OKR tracker: <id> · Plan Docs: <L1 → id, with the year of their numbers>
 1:1 Docs: <n> found (window <N> weeks) · Missing: <list or none>
 ```
 
@@ -159,8 +162,10 @@ owner · source tag`:
    flag `狀態未知`). Bucket by L1 and by 負責人: 完成 ⇒ "delivered" candidates; 進行中 +
    未開始 ⇒ "forward" + laundry-list candidates. Also read `專案項目小記` for the counts.
    `YE` ⇒ also read the `H1 回顧總結` tab (sources §A gid) so H1 retro + H2 tracker both
-   feed "delivered". If the SOR tab has 0 rows with 狀態 = `完成`, do NOT leave every
-   Looking-back cell `（待補）` — fill from these fallbacks, in order, each with its own
+   feed "delivered". A 2027-set pack then moves each 2026 row to its department (pack §2,
+   "2026 → 2027") and quotes it with the year (`tracker #6.02 (2026 L1 6.0)`); print a row
+   the table does not place as a question, never a guess. If the SOR tab has 0 rows with
+   狀態 = `完成`, do NOT leave every Looking-back cell `（待補）` — fill from these fallbacks, in order, each with its own
    tag: `H1 回顧總結` · the owners' 年度計畫 digest Docs (`planning-1on1-annual-digest`) ·
    CHANGELOG-style shipped lists · numbers pasted by the user.
 2. **OKR & KPI Tracker** (`OKRs` · `KPI Dashboard` · `Initiatives Q3-Q4` tabs, names
@@ -170,7 +175,8 @@ owner · source tag`:
    as the target with a blank Actual — that is a valid target: write
    `target: <status word> (OKR row N)`; reserve `（待補）` for rows with no number AND no
    status word.
-3. **Per-LOB plan Docs** (`get_doc_as_markdown` ×8): the newest dated addendum (pack §8
+3. **Per-LOB plan Docs** (`get_doc_as_markdown`, one per Doc in sources §A; the H2 2026
+   ones carry 2026 numbers): the newest dated addendum (pack §8
    shape) — mandate line, what changed, P0 list, open decisions, the risk line.
 4. **1:1 Docs** (sources §B; `get_doc_as_markdown`): WB entries inside the window;
    heading formats VARY per person (`### WB（YYYY/M/D）` vs `# WB 0803` / `# WB 7/7` with
@@ -207,8 +213,8 @@ in tab order — the values you WILL write, not a description of them:
   `How to run (facilitation)` cells may be printed abbreviated in the chat (first line +
   `…`) with the note "full text at write time" — the full runbook text is still written
   in Step 3.
-- **Pre-work by LOB** — the 8 rows; every bullet ends with its source tag; empty cells
-  are `（待補）`; Owner = `All` rows follow the Step 0.3 form.
+- **Pre-work by LOB** — one row per L1 of the set; every bullet ends with its source tag;
+  empty cells are `（待補）`; Owner = `All` rows follow the Step 0.3 form.
 - **Laundry List + Eisenhower** — the full row list (`#` … `Owner`, `Live decision →`
   blank) with the seed verdict per row and the seed sanity count (Do-now n / total).
   `Qtr` uses the cycle's vocabulary (template §1.4; `YE` ⇒ `<year+1> Q1` · `Q2` · `H2` ·
@@ -265,10 +271,11 @@ Print the Doc ID and the per-owner `（待補）` counts.
 
 ### Step 5 — Deck request
 
-Read `./references/session-workbook-template.md` §2 and assemble the 16-slide field map
-from the workbook values (slides 7–14 = the 8 Pre-work rows + laundry seeds; slide 15 =
+Read `./references/session-workbook-template.md` §2 and assemble the deck field map from
+the workbook values (from slide 7, one one-pager per Pre-work row + laundry seeds; then
 the matrix cells; slide 4 tiles from the Scoreboard / pasted numbers, `（待補）` tiles
-allowed and labelled).
+allowed and labelled). A 2027-set pack has nine one-pagers and the designed deck eight:
+add the ninth as §2 there says before the hand-off.
 
 - If `zynkr-slide` is installed (the Step 2 yes already covers this hand-off): call it
   via the **Skill tool** with a template-fill request — template = the designed deck ID
@@ -276,7 +283,7 @@ allowed and labelled).
   `keep` (already Zynkr brand), working subfolder = the hub folder, and the full
   `欄位對映 (field-map)` (slide # → text blocks) pasted in the args. `zynkr-slide` copies,
   fills and QA's the deck; you only relay the deck ID/URL into the Read Me `LINKS` block.
-- If it is not installed: say so, print the 16 slide text blocks in the chat in the §2
+- If it is not installed: say so, print the slide text blocks in the chat in the §2
   order, and put "install zynkr-slide (swap this skill's install snippet `--skill` value
   to `zynkr-slide`) and re-run Step 5" on the not-done list.
 
@@ -309,7 +316,7 @@ numbers) · `planning-1on1-annual-digest` (owners without a digest) ·
 |---|---|---|
 | 「Zynkr <cycle> Planning Session — Agenda & Pre-work」 Sheet | hub folder (sources §A) | copy of the template; 5 tabs re-filled; every number sourced or `（待補）` |
 | 「Pre-work — <cycle>」 Doc | hub folder | one H2 per owner, three sections each; owners from the tracker |
-| Deck | via `/zynkr-slide` template-fill (or 16 text blocks in chat) | designed deck as template, `keep` colours |
+| Deck | via `/zynkr-slide` template-fill (or the text blocks in chat) | designed deck as template, `keep` colours |
 | Logistics checklist + invite text | chat | calendar event only on explicit yes |
 | Run report | chat | IDs/URLs · `（待補）` map · coverage gaps · not-done list |
 
@@ -319,7 +326,7 @@ numbers) · `planning-1on1-annual-digest` (owners without a digest) ·
   `planning-*`; do not edit here).
 - `./references/planning-sources.md` — live IDs + conventions (byte-identical; edit
   everywhere or nowhere).
-- `./references/session-workbook-template.md` — this skill's tab/column layouts, 16-slide
+- `./references/session-workbook-template.md` — this skill's tab/column layouts, deck
   field map, one-pager Doc shape, logistics checklist + invite text.
 
 ## Limitations

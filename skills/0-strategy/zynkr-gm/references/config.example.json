@@ -59,6 +59,12 @@
     "sales_pulse": { "subject_prefix": "<subject prefix of the weekly sales pulse mail>", "page_url": "<the CRM's pulse tab, e.g. https://crm.zynkr.ai/reports?tab=pulse>", "$note": "The weekly sales pulse: a claude.ai routine (skill sales-pulse) mails the team every Monday from the account this skill runs on, so a copy sits in Sent, the only place searched, and only a thread's first message is read, when this account sent it; the mail's own 'Full report:' link names the week and is used only when it starts with page_url + '&week='. Read for block 04's sales lines and block 05's CRM note only (SKILL.md §3.1c). No pulse? Leave both values as they are: nothing will match." },
     "ledger": { "id": "<sheet-id>", "type": "sheet", "epoch_week": "2026-W40", "$note": "[3.3] Weekly Ledger — machine-owned by zynkr-ops-weekly (SKB-044); READ-ONLY here. Copy id and epoch_week from ~/.config/zynkr/ops-weekly.json sources.ledger; never change epoch_week (it fixes every week's rows)." },
     "livestream_notes_folder": { "id": "<folder-id>", "type": "folder" },
+    "livestream_upstream_folders": {
+      "$note": "The folders the livestream notes (直播筆記) are filed in, one per series: the upstream table of curate-livestream-transcripts, with its series labels as the keys. The brief checks that each note older than 8 days has a summary in livestream_notes_folder (SKILL.md §3.6).",
+      "$children": "any",
+      "ClaudeCode": { "id": "<folder-id>", "type": "folder" },
+      "VibeCoding": { "id": "<folder-id>", "type": "folder" }
+    },
     "core_folder": { "id": "<folder-id>", "type": "folder" },
     "planning_folder": { "id": "<folder-id>", "type": "folder" },
     "$none_note": "A source the period does not have: set its id to the word none. The brief skips it and says so once, and the knowledge check does not read it. Not allowed for main_tracker, ops_weekly, ledger, okr_kpi_tracker, finance_ledger and move_log."

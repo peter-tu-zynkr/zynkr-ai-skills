@@ -171,8 +171,9 @@ names a read-only connector.
 ### Step 3 — Read the tracker and its snapshots (S1 · S2)
 
 `read_sheet_values` on the SOR tab `<cycle> 專案項目` (ID + gid from sources §A; a
-different cycle → the override from Step 0). Count 狀態 = `完成` per L1 (主類別 header rows
-`1.0` … `8.0`, pack §6), P0 完成 vs P0 total, and 放棄. Then read the `tracker-snapshots`
+different cycle → the override from Step 0). Count 狀態 = `完成` per L1 (主類別 header rows, pack
+§6; a 2027 file crosses each 2026 row to its department first, pack §2), P0 完成 vs P0
+total, and 放棄. Then read the `tracker-snapshots`
 tab of the **OKR & KPI Tracker** (sources §A; written by `planning-tracker-sync snapshot`;
 15 columns = the 13 tracker columns + `snapshot_date` + `iso_week`, one row per data row):
 a snapshot = all rows sharing one `snapshot_date`; group each by 狀態 × Priority and take

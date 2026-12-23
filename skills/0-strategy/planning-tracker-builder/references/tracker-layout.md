@@ -27,9 +27,9 @@ Header row (row 1, exact strings, columns A–M):
 | L | `狀態` | status | `未開始` · `進行中` · `完成` · `放棄` — exact strings; default `未開始`; P3 ⇒ `放棄` |
 | M | `備註` | note | free text; lint overrides are written here as `lint override: <reason>` |
 
-L1 header rows: A = `<prefix>.0`, B = L1 label, C–M blank. Fresh / fill: all
-eight header rows are always present, in pack §2 order, even when a block has
-zero items (coverage echo).
+L1 header rows: A = `<prefix>.0`, B = L1 label, C–M blank. Fresh / fill: every
+header row of the cycle's set is present (eight in a 2026 file, nine in a 2027
+file), in pack §2 order, even when a block has zero items (coverage echo).
 
 **Numbering rule (matches the live July tracker — print it in every row plan):**
 
@@ -41,8 +41,9 @@ zero items (coverage echo).
   are `5.01`–`5.04`; `7.0 People & Talent` carries `6.0` / `6.01` …. L2 text
   keeps its own pack §2 prefix (`4.5 會員經營` under the `4.0 Knowledge &
   Training` block).
-- Fresh / fill: all eight blocks are written, so `#` prefix = pack §2 number
-  (`1.0`–`8.0`); the same rule is still stated in the row plan.
+- Fresh / fill: every block of the set is written, so `#` prefix = pack §2 number:
+  `1.0`–`8.0` in a 2026 file, `0.0`–`8.0` in a 2027 file (S&P is `0.0` with items
+  `0.01`, `0.02` …, never `1.0`). The rule is still stated in the row plan.
 - Extend: (a) locate L1 blocks by `主類別` text (fallback: `#` matching
   `^\d\.0$`); (b) continue serials from `max(existing serial under that
   block's # prefix) + 1`; (c) an L1 with no block yet ⇒ append a new header
@@ -149,8 +150,9 @@ defaults — the user may name others.
 Header of every lint report also carries the **coverage echo**: items per L1
 keyed by the **pack §2 number in `主類別`** (not the positional `#` prefix):
 (`1.0 12 · 2.0 9 · … · 5.0 0 ⚠ · 6.0 2 ⚠ · 8.0 0 ⚠`) — zero or ≤ 2 in
-5.0 / 6.0 / 8.0 is flagged as a coverage gap with the pointer 「請看該 LOB plan
-Doc 該有的項目」 (pack §2); it is a report line, not a rule the builder fixes.
+5.0 / 6.0 / 8.0 of the 2026 set, or in any L1 of the 2027 set, is flagged as a
+coverage gap with the pointer 「請看該 LOB plan Doc 該有的項目」 (pack §2); it is a
+report line, not a rule the builder fixes.
 
 ## 5 · C1 cash pre-mortem — spend keywords
 
@@ -168,14 +170,14 @@ floor holds (pack §4: ≥ 4 months runway; the runway number is the user's or
 
 ```
 LINT REPORT — 2026 YE · 48 items · fresh build
-L1 coverage: 1.0 11 · 2.0 9 · 3.0 8 · 4.0 10 · 5.0 0 ⚠ · 6.0 4 · 7.0 4 · 8.0 2 ⚠
+L1 coverage (2027 set): 0.0 3 · 1.0 9 · 2.0 8 · 3.0 5 · 4.0 7 · 5.0 4 · 6.0 6 · 7.0 4 · 8.0 2 ⚠
 Priority: P0 9 (18.8%) · P1 8 · P2 17 · P3 14
 T1 · —（P0 = 9 > 6 但 18.8% ≤ 25%；房間選的規則：25%）→ 僅提醒
 T2 · 王小明 持有 4 個 P0（2.01 2.02 4.03 6.01）— 建議轉 P2 或換 owner
 T3 · 掛 All 的項目需要認領：1.09 3.04
 T4 · P0–P2 缺負責人：4.05
 T5 · P0 缺日期：2.02 2.03 4.03（P1/P2 未填：15 筆，僅提醒）
-T6 · 3.06 子類別「3.9 社群」不在 pack §2 — 建議 1.6 社群觸點營運（移到 1.0）
+T6 · 4.06 子類別「4.9 社群」不在 pack §2 — 建議 1.3 社群與 LINE 群（移到 1.0）
 T7 · 疑似重複：1.03 ↔ 1.07 — 依 pack §7 #3 建議 合併（紅筆是黑筆項目的展開）
 T8 · P3 未標放棄：—
 C1 cash pre-mortem — P0 with implied spend:
@@ -192,8 +194,8 @@ Tabs: README · YE 回顧總結 (dup of H1 回顧總結, emptied) · YE 專案�
       · 專案項目小記 (re-pointed, rows below grid cleared) · ② ③ ④ (emptied for session-synth)
 (mode fill: 「<existing ID>」 · YE 專案項目 + 專案項目小記 both empty → filled in place · other tabs untouched)
 (mode extend: 「<existing ID>」 · H2 專案項目 · rows inserted under blocks 1.0 / 5.0(=6.0 Tech) · new block 7.0(=8.0 Finance) appended after 6.0(=7.0 People))
-YE 專案項目: row 1 header · 1.0 @row2 → 1.01–1.11 rows 3–13 · 2.0 @row14 → 2.01–2.09 …
-Numbering: # 前綴依位置排序（fresh/fill = pack §2 1.0–8.0；extend = 現有 1=1.0 Marketing … 5=6.0 Tech & Platform · 6=7.0 People）；主類別文字帶 pack §2 編號；新 L1 → 前綴 last+1
+YE 專案項目: row 1 header · 0.0 @row2 → 0.01–0.03 rows 3–5 · 1.0 @row6 → 1.01–1.09 rows 7–15 · 2.0 @row16 …
+Numbering: # 前綴依位置排序（fresh/fill = pack §2 的編號，這份是 2027 的 0.0–8.0；extend = 現有 1=1.0 Marketing … 5=6.0 Tech & Platform · 6=7.0 People）；主類別文字帶 pack §2 編號；新 L1 → 前綴 last+1
 Priority: formula (col G, USER_ENTERED) · data columns RAW · 狀態 default 未開始 · P3 → 放棄
 Pivot owners: 王小明 · 李小華 · All · …  Colours: template rules kept
 Leftovers foreseen: H1 回顧總結 + H2 專案項目 emptied — delete/rename in UI

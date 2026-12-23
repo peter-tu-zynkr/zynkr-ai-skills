@@ -110,9 +110,11 @@ nothing is written until they say go.
   the blocks appear; the July tracker's `6.0 Tech & Platform` block carries `#`
   `5.0` and items `5.01`–`5.04` because no Dev-Ops block exists). Items are
   `<prefix>.01`, `<prefix>.02` … (block prefix + two-digit serial), ordered by
-  L2 prefix then input order. Fresh / fill: all eight blocks are written, so
-  positional prefix = pack §2 number (`1.0`–`8.0`). Extend: locate blocks by
-  `主類別` text (fallback `#` matching `^\d\.0$`), continue serials from
+  L2 prefix then input order. Fresh / fill: every L1 block of the cycle's set
+  is written, so the prefix = the pack §2 number (`1.0`–`8.0` in a 2026 file;
+  `0.0`–`8.0` in a 2027 file, whose first block is `0.0`, never `1.0`).
+  Extend: locate blocks by `主類別` text (fallback `#` matching `^\d\.0$`),
+  continue serials from
   `max(existing serial under that block's # prefix) + 1`, and an L1 with no
   block yet gets a **new header block appended** whose `#` prefix = last
   existing prefix + 1 and whose `主類別` text carries the pack §2 number. This
@@ -198,10 +200,10 @@ under 「未寫入」 in the final report.
   T6 with the nearest pack §2 row as a suggestion. Apply pack §7 rulings as
   precedent when two rows look alike; every merge/split you propose is a lint
   line, not a silent edit.
-- **Order** — group by L1 (pack §2 `1.0` → `8.0`, always all eight headers
-  even when a block is empty — an empty 5.0/6.0/8.0 is echoed as a coverage
-  gap, pack §2), then by L2 prefix, then input order.
-- **Number** (Fixed facts + layout §1) — fresh / fill: all eight blocks are
+- **Order** — group by L1 in the set's order (pack §2), every header written
+  even when its block is empty (an empty block is echoed as a coverage gap,
+  pack §2), then by L2 prefix, then input order.
+- **Number** (Fixed facts + layout §1) — fresh / fill: every block of the set is
   written in pack §2 order, so `#` prefix = pack §2 number; items `1.01`,
   `1.02` … per block. Extend: the block prefix is whatever the live tracker
   carries for that `主類別` (positional — read it, never derive it from the
@@ -320,7 +322,7 @@ Nothing below runs without it.
      6.4; locate every L1 block **by `主類別` text** (the pack §2 label with
      its own number, e.g. `6.0 Tech & Platform`), fallback `#` matching
      `^\d\.0$` (a hand-edited tracker that stores `#` numeric reads back
-     `1`–`8` — accept only when `主類別` carries the label); record each
+     `0`–`8` — accept only when `主類別` carries the label); record each
      block's actual `#` prefix (positional — the July tracker's `6.0 Tech &
      Platform` block reads `#` `5.0`) and its max serial; a new L1 continues
      from the last block's prefix + 1;

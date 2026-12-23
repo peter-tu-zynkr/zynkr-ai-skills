@@ -38,7 +38,7 @@ This is the read-many-sources → merge-into-SOT pipeline, run on a recurring ca
 | `ClaudeCode` | `1cM5pL3FVMD5CPeL02Ti9KQr3uCStRh16` | Claude Code 實戰講座 notes |
 | `BizThinking` | `1LlYRd0RTHVp4Z_zESDg89IiZoUqJMUWc` | 從產品到賺錢 商業思維實戰講座 notes (series added 2026-06-05) |
 
-To add a future series: append one row here (label + folder ID) — nothing else changes.
+To add a future series: append one row here (label + folder ID) and the same row in the cloud routine prompt. Then add the folder under the same label to `sources.livestream_upstream_folders` in zynkr-gm's private config and re-render that routine's prompt, or the Monday GM brief never checks the new series.
 
 ### Destination (SOT) folder
 
@@ -201,8 +201,8 @@ Output (zh-TW):
 ## Notes
 
 - The routine converges: once every source has a summary, a run creates 0 Docs and only reports skips. That is the healthy steady state.
-- Adding a new series = one row in the Constants table (and the same row in the cloud routine prompt). The filter and dedup logic are series-agnostic.
-- Keep this skill and the cloud routine prompt in sync when editing logic. The cloud routine is the claude.ai remote trigger **`Weekly livestream transcript curation`** (id `trig_01HD3SAYjYyfQCNedEsZTaTW`), cron `19 2 * * 1` (Mon 02:19 UTC), bound to the claude.ai **Google-Drive** connector. Edit it via the `RemoteTrigger` tool (`action: update`, that `trigger_id`) or `/schedule`.
+- Adding a new series = one row in the Constants table, the same row in the cloud routine prompt, and the folder in zynkr-gm's config (Constants, above). The filter and dedup logic are series-agnostic.
+- Keep this skill and the cloud routine prompt in sync when editing logic. The cloud routine is the claude.ai remote trigger **`Weekly livestream transcript curation`** (id `trig_01HD3SAYjYyfQCNedEsZTaTW`), cron `19 1 * * 1` (Mon 01:19 UTC, 09:19 Taipei — moved from 02:19 on 2026-11-17 so it finishes before the zynkr-gm Monday brief at 02:00 UTC reads the summaries folder), bound to the claude.ai **Google-Drive** connector. Edit it via the `RemoteTrigger` tool (`action: update`, that `trigger_id`) or `/schedule`.
 - The cloud run depends on the claude.ai Google-Drive connector being authorized for `<your-google-workspace-account>`'s Drive (same propagation gotcha as the project-status routine). If a Monday run reports 0 sources / permission errors, re-auth the connector on claude.ai.
 
 ## House style

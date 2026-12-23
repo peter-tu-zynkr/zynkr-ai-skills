@@ -124,7 +124,7 @@ Playwright 照 `sequence-5touch.md` 步驟 5，不要讓 `fill()` 把簽名蓋�
   + company + 名片 note + follow-up draft). Same shape, different input: use it when
   the signal arrives as a photographed card rather than as text.
 - **sales-inbound** — a weekly BATCH job that sweeps the two inbound sales inboxes
-  (`website@zynkr.ai` AI 顧問服務 inquiries and the `[2.1] Inbound Sales` label), de-dupes
+  (every `website@zynkr.ai` form but the support page's, and the `[2.1] Inbound Sales` label), de-dupes
   them into deals and drafts each first reply by this skill's steps 5–6. Use it for the
   inbox sweep, not a single pasted signal.
 - **project-init** — once a deal is qualified, opens the client project: numbered

@@ -265,6 +265,10 @@ def due_answer(config, state_dir, at=None, force=False):
 
 
 # ── what the config points at ───────────────────────────────────────────────
+# The containers whose keys are the config's own, and what an entry written as a bare id is.
+OPEN_SETS = {"plan_docs": "doc", "livestream_upstream_folders": "folder"}
+
+
 def walk_sources(config, off=None):
     """Every Drive source the config names: {key, id, kind, title, tabs{label: name}, raw}.
     A source whose id is the word `none` is switched off for the period (SKB-173): it is left out,
@@ -300,7 +304,7 @@ def walk_sources(config, off=None):
                     tabs["tabs." + k] = v
             out.append({"key": key, "id": val["id"], "kind": kind, "title": val.get("title"), "tabs": tabs, "raw": val})
             return
-        child_kind = "doc" if key.split(".")[-1] == "plan_docs" else None
+        child_kind = OPEN_SETS.get(key.split(".")[-1])
         for k, v in sorted(val.items()):
             if isinstance(v, dict) or child_kind:
                 visit(key + "." + k, v, child_kind)

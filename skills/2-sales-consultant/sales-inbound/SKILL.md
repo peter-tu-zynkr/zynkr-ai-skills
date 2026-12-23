@@ -2,19 +2,20 @@
 name: sales-inbound
 description: >-
   Turn this week's inbound sales mail into tracked work and first replies. It
-  owns two inboxes: the website's "AI 顧問服務" and "團隊訓練" inquiries (the
-  discovery-call emails from website@zynkr.ai) and the [2.1] Inbound Sales Gmail
+  owns two inboxes: every inquiry the website's forms send (consulting, team
+  training, Zynkr CRM, "not sure yet"; the emails from website@zynkr.ai titled
+  "New discovery call inquiry") and the [2.1] Inbound Sales Gmail
   label. For each real lead it creates a CRM deal in Supabase and drafts the
   first reply as a Gmail draft (never sent); the client folder and kickoff doc
   come later, from /project-init at qualified. Use this skill whenever someone runs
   /sales-inbound or says things like "process this week's consult inbounds",
-  "處理本週顧問諮詢", "有沒有新的顧問諮詢", "check for new consulting leads",
+  "處理本週顧問諮詢", "有沒有新的顧問諮詢", "官網有沒有新的詢問", "check for new consulting leads",
   "turn the discovery-call inquiries into deals", "intake the consult requests",
   "回覆 inbound sales", "清 sales inbox", "處理詢價信", or otherwise asks to triage /
-  log inbound AI-consulting or team-training requests or inbound sales mail — even if they don't
+  log website inquiries or inbound sales mail — even if they don't
   name the CRM or the exact phrase. It is also the skill a
   scheduled weekly sales-inbound run should invoke. The Support label and the
-  other website forms belong to /zynkr-support; one pasted signal belongs to
+  support page's form belong to /zynkr-support; one pasted signal belongs to
   /sales-outbound.
 category: sales-consultant
 project: sales-inbound
@@ -23,9 +24,9 @@ status: Done
 visibility: public
 author: Peter Tu
 sheetId: "2.04"
-input: "Inbound sales mail: website@zynkr.ai AI 顧問服務 and 團隊訓練 inquiries and the [2.1] Inbound Sales label"
-process: "Sweep both inboxes → filter real leads → pick-up gate (an open deal on the email, any owner, keeps it for that deal) → a CRM deal owned by the inbox owner → /sales-research brief → first-reply draft (never sent) → report; the folder waits for /project-init"
-output: "Per new lead: a CRM deal owned by the inbox owner and a first-reply Gmail draft; a lead with an open deal reported with its owner; proposals listed for Peter"
+input: "Inbound sales mail: every website@zynkr.ai discovery-call inquiry (any form but the support page's) and the [2.1] Inbound Sales label"
+process: "Sweep both inboxes → leave out what anyone already answered → filter real leads → pick-up gate (an open deal on the email, any owner, stops it) → a CRM deal owned by the inbox owner → /sales-research brief → first-reply draft (never sent) → report"
+output: "Per new lead: a CRM deal owned by the inbox owner and a first-reply Gmail draft; a lead with an open deal reported with its owner; service questions and proposals listed"
 synergy:
   - "sales-outbound"
   - "zynkr-support"
@@ -46,8 +47,8 @@ house-style: bound
 npx skills add https://github.com/peter-tu-zynkr/zynkr-ai-skills --skill sales-inbound
 ```
 
-Zynkr gets inbound sales mail two ways: consulting and team-training inquiries through
-the Zynkr website's form, and mail that lands under the `[2.1] Inbound Sales` Gmail
+Zynkr gets inbound sales mail two ways: inquiries through the forms on the Zynkr
+website, and mail that lands under the `[2.1] Inbound Sales` Gmail
 label. This skill clears both once a week: it reads the week's mail, and for every
 genuine lead it lays down what the sales motion needs — a **CRM deal** the team can
 track and a **first-reply draft** so the lead hears back.
@@ -89,13 +90,12 @@ A first reply may state a price or scope only from a **知識庫** this skill do
 
 Each inbox has exactly one owner, so a lead never gets two drafts:
 
-- **This skill** owns the website's `Interest: AI 顧問服務` and `Interest: 團隊訓練`
-  inquiries (`AI consulting` and `Team training` when the visitor reads the site in English)
-  and every thread under `[2] Sales & consultant/[2.1] Inbound Sales`: it logs the lead and
-  drafts the first reply.
-- **/zynkr-support** owns `[3] Operation/[3.8] Support` and the website forms with any
-  other interest (e.g. Zynkr CRM). It lists anything of this skill's it comes across
-  and drafts nothing on it.
+- **This skill** owns every website form titled `New discovery call inquiry`, whatever
+  interest it names, and every other thread under `[2] Sales & consultant/[2.1] Inbound Sales`: it
+  logs the lead and drafts the first reply.
+- **/zynkr-support** owns `[3] Operation/[3.8] Support` and the support page's form, titled
+  `New support inquiry`, wherever it turns up. It also answers the service questions this skill hands
+  over (below). Anything else of this skill's it only lists, and drafts nothing on it.
 - **/sales-outbound** takes one signal someone pastes by hand (a DM, a card, a form
   row). This skill is the weekly sweep.
 
@@ -111,6 +111,7 @@ New discovery call inquiry
 
 Name: Jane
 Email: inquirer@example.com
+Phone: —
 Company: 轉職計劃中
 Interest: AI 顧問服務
 Source page: consult
@@ -119,23 +120,39 @@ Brief context:
 我希望透過諮詢...
 ```
 
-The signal that an email is a lead for this skill is the line **`Interest: AI 顧問服務`**
-or **`Interest: 團隊訓練`**. A visitor reading the site in English sends the same two as
-**`Interest: AI consulting`** and **`Interest: Team training`**.
-The six fields you parse are `Name`, `Email`, `Company`, `Interest`, `Source page` and the
-free-text under `Brief context:`. (`Company` is often a real org, but sometimes a
-personal phrase like "轉職計劃中" or blank — that's fine, carry it through as-is.)
+The signal that a form is this skill's is its **title**: `New discovery call inquiry from
+<name>`. The website gives that title to every form except the support page's, which
+arrives as `New support inquiry from <name>`.
+
+**Never tell forms apart by the `Interest:` line.** Each page offers its own options, they change
+when the site does, and a browser that translates the page sends the translated words. Read the line
+to learn what they want, never to decide whether the mail is yours.
+
+The seven fields you parse are `Name`, `Email`, `Phone`, `Company`, `Interest`, `Source page`
+(`/` is the home page) and the free text under `Brief context:`. A field they left empty arrives as
+`—`: treat it as blank, like a `Company` of 無 or N/A. (`Company` is often a real org, but
+sometimes a personal phrase like "轉職計劃中" — that's fine, carry it through as-is.)
 
 **Inbound Sales threads** are real conversations, not form notifications: the lead
 is the sender. Take `Name` and `Email` from the `From:` line, `Company` from the
 signature or the email domain (none for a free-mail address), and the context from
-the latest message they sent. Three kinds turn up there:
+the latest message they sent. A website form that also carries the label is still a form: read
+the lead from its body, and count it once, as a website inquiry.
 
-- **A lead** — someone asking about Zynkr's services, a price or a call. Log it and
-  draft the reply (steps 3–5).
-- **A proposal** — a 講座提案, 合作邀請 or introduction. No deal and no draft: list it
-  in the report for Peter, who decides how to take it up. A runner who is not Peter forwards him that part of
-  the report.
+**Not every mail is a lead, in either inbox.** Sort each one by what they ask for, never by who they
+are: a client asking about something new is a lead.
+
+- **A lead** — someone asking about Zynkr's services or products, a price, a demo or a call. Log
+  it and draft the reply (steps 3–5).
+- **A service question** — help with something they already have: a login, a class they joined, a
+  receipt. No deal and no draft: list it in the report. Whoever ran the sweep hands it over by forwarding it to
+  the company's support address (ask for the address if you don't know it, never guess). A runner who also runs
+  /zynkr-support on this same mailbox gives the thread the Support label instead: a label shows only in the mailbox
+  it is set in. /zynkr-support picks it up from there.
+- **One for Peter** — a 講座提案, 合作邀請 or introduction, or a request for a one-to-one career
+  session (a CV, an interview, a job change). What the message asks for decides this, not a `Company` like
+  轉職計劃中. No deal and no draft: list it in the report for Peter, who decides how to take it up. A runner who
+  is not Peter forwards Peter that part of the report.
 - **Not a prospect** — a vendor pitch, a newsletter, an automated mail. Skip it and
   say so in the report.
 
@@ -161,12 +178,14 @@ First check the mailbox's labels with `mcp__google-workspace__list_gmail_labels`
 search. Open the report by saying so: this mailbox has no Inbound Sales label, so only the website inquiries were
 swept, and an empty result is not "no new mail".
 
-Search Gmail for the website's consulting and team-training inquiries from the last 7 days:
+Search Gmail for the website's inquiries from the last 7 days, by their title. Both searches ask for 100
+results a page (the default is 10); while an answer names a next page, fetch that one too.
 
 ```
 mcp__google-workspace__search_gmail_messages(
   user_google_email = "<your-google-workspace-account>",
-  query = 'from:website@zynkr.ai ("Interest: AI 顧問服務" OR "Interest: 團隊訓練" OR "Interest: AI consulting" OR "Interest: Team training") newer_than:7d'
+  query = 'from:website@zynkr.ai subject:"New discovery call inquiry" newer_than:7d',
+  page_size = 100
 )
 ```
 
@@ -177,7 +196,8 @@ quoted path (`label:"[2] Sales & consultant/[2.1] Inbound Sales"`) matches nothi
 ```
 mcp__google-workspace__search_gmail_messages(
   user_google_email = "<your-google-workspace-account>",
-  query = 'label:[2]-sales---consultant-[2.1]-inbound-sales -from:me newer_than:7d'
+  query = 'label:[2]-sales---consultant-[2.1]-inbound-sales -from:me newer_than:7d',
+  page_size = 100
 )
 ```
 
@@ -185,29 +205,44 @@ Both searches look back 7 days because this is a weekly sweep. When the last run
 widen `newer_than` to cover the gap: the gate in step 3 and the draft check in step 5 keep a second
 look safe.
 
-Tag every result with its inbox (`website` or `inbound-sales`). Then fetch the bodies in one batch with
+Tag every result with its inbox: `website` for a form from `website@zynkr.ai`, whichever search found
+it, and `inbound-sales` for the rest. A `New support inquiry` under the label is /zynkr-support's: name it in
+the report and leave it. Then fetch the bodies in one batch with
 `mcp__google-workspace__get_gmail_messages_content_batch(message_ids=[...])`.
 A thread can contain several messages (auto-reply, follow-ups) but they share a
 Thread ID — **dedupe by Thread ID** and keep only the original inquiry (the one
-that actually carries the `Name:` / `Email:` block). Read an Inbound Sales thread
-whole (`mcp__google-workspace__get_gmail_thread_content`): when its last message is
+that actually carries the `Name:` / `Email:` block). Forms are the exception: Gmail joins two of them when both
+visitors typed the same name, so each message with its own `Email:` line is its own inquiry. Read an Inbound
+Sales thread whole (`mcp__google-workspace__get_gmail_thread_content`): when its last message is
 a reply to the lead, sent from an `@zynkr.ai` address other than `website@zynkr.ai` with the lead among its
 recipients, it has already been answered, so skip it and list it as handled. A forward or a note to a teammate,
 an auto-reply and an unsent draft are not replies.
 
-If neither search matches, say so plainly ("No new inbound sales mail this week") and stop.
+**A website inquiry is often answered by a teammate, in a separate email,** so its thread and the runner's own
+sent mail may both miss it. For each one, search the whole mailbox before anything is claimed:
+
+```
+from:zynkr.ai -from:website@zynkr.ai to:<the address on the Email: line> after:<the day before it arrived, YYYY/MM/DD>
+```
+
+When someone at Zynkr wrote to them about it after it came in, the inquiry is answered, even if all they did was
+offer a time or send an invitation: skip it and list it as handled, with who replied. A newsletter, another
+automated mail or anything older than the inquiry is not an answer, and a teammate's reply shows only when this
+mailbox was copied on it.
+
+If neither inbox search finds anything, say so plainly ("No new inbound sales mail this week") and stop.
 That's a perfectly good outcome, not a failure. When the label check skipped the Inbound Sales search, the line is
 "No new website inquiries this week. This mailbox has no Inbound Sales label, so that inbox wasn't checked" instead:
 an empty website search alone never means no new mail.
 
 ### 2 · Parse and filter out the noise
 
-For each inquiry, extract `Name`, `Email`, `Company`, `Interest`, `Source page` and `Brief context`. For an
-Inbound Sales thread, parse it as the shape section describes and sort it into lead,
-proposal or not a prospect; only leads go on to step 3.
+For each website inquiry, extract the seven fields; parse an Inbound Sales thread as the shape section
+describes. Then sort every mail, website inquiries included, into lead, service question, one for Peter or
+not a prospect; only leads go on to step 3.
 
 **Skip test / spam rows** — these are not real leads and must not reach the CRM:
-- the email is `@zynkr.ai`, or
+- the lead's email is `@zynkr.ai` (on a form, the `Email:` line, never its `website@zynkr.ai` sender), or
 - the name, company, or email contains `test`, `測試`, `ga4`, or similar dummy markers.
 
 Skipping is normal — name what you skipped and why in the final report so whoever ran it
@@ -339,9 +374,25 @@ Values:
 | `{{FIRST_NAME}}` | the lead's `Name` |
 | `{{EMAIL}}`      | the lead's `Email` |
 | `{{COMPANY}}`    | the lead's `Company` (empty string if blank) |
-| `{{DEAL_NAME}}`  | **`Name（Company）AI 顧問`** — e.g. `Jane（轉職計劃中）AI 顧問`. If `Company` is blank, use just `Name AI 顧問`. A 團隊訓練 or `Team training` inquiry ends with `團隊訓練` instead. For an Inbound Sales lead, end with what they asked for instead (2–6 字, e.g. `王小明（範例科技）團隊培訓報價`). |
-| `{{SERVICE_TIER}}` | `workshop` for a 團隊訓練 or `Team training` inquiry, or an Inbound Sales lead asking for in-house training (`product-to-service-tier` in `company.crm-tag-rules`: 企業培訓); otherwise `advisory` |
+| `{{DEAL_NAME}}`  | **`Name（Company）` and the ending below** — e.g. `Jane（轉職計劃中）AI 顧問`. If `Company` is blank, `Name` and the ending: `Jane AI 顧問`. |
+| `{{SERVICE_TIER}}` | the tier the `product-to-service-tier` line of `company.crm-tag-rules` gives the product below |
 | `{{NOTES}}`      | the `Brief context` text, prefixed with a source line (see below) |
+
+**What they ask for sets the ending and the tier.** Read it in their own words first. Take the
+`Interest:` option only when the words don't say, because people pick one that isn't what they then ask about.
+
+| They ask about | The name ends with | Product |
+|---|---|---|
+| Consulting, or nothing in particular yet (`AI 顧問服務`, `還不確定`) | `AI 顧問` | 顧問諮詢 |
+| A company-wide AI diagnosis or rollout, asked for as such | `AI 顧問` | 企業 AI 診斷／導入 |
+| Training for their own team (`團隊訓練`) | `團隊訓練` | 企業培訓 |
+| The coaching programme | `陪跑` | 陪跑 |
+| Zynkr CRM: a demo, a trial, the Pro plan; also a form from the `crm` or `crm-pricing` page whose words don't say otherwise | `Zynkr CRM` | AI 平台 |
+| Anything else (the skills library, an online course) | what they asked for, 2–6 字 | the one that fits; when none does, the tier is `other` |
+
+An Inbound Sales lead always ends with what they asked for (2–6 字, e.g. `王小明（範例科技）團隊培訓報價`), and
+takes its tier from the same table. When the policy can't be read, use `workshop` for training their own team
+and `advisory` for the rest, and say so in the report.
 
 Suggested `{{NOTES}}` value:
 
@@ -397,24 +448,26 @@ give the reason in the report's 研究 column.
 
 ### 5 · Draft the first reply (Gmail draft — never send)
 
-One draft per new lead, unless one already exists: first search
-`in:sent to:<their email>` and the drafts folder, and when either finds a reply, skip it
-and say so in the report.
+One draft per new lead, unless one already exists: first run step 1's search for a reply
+again (anyone's, not only the runner's) and look in `in:drafts to:<their email>`. When either
+finds an answer to this mail, skip the draft and say so in the report.
 
 - **Where it goes.** A website inquiry gets a fresh email to the address on its
   `Email:` line, never a reply in the `website@zynkr.ai` thread (that would only email
   the website). An Inbound Sales lead gets a reply inside its thread: pass `thread_id`
   and keep the subject, prefixed `Re: `.
-- **How it reads.** Follow `/sales-outbound` steps 5 and 6, exactly as written there. When the ask is a call, read
-  the meeting host's calendar first and offer three real windows in 台北時間 (the fixed slot block, house wording).
-  Mirror their own words, add one short paragraph of substance before the ask, match their language, and sign off
-  as the runner. Run only those two steps: its step 4 inserts a new deal, and this lead already has one.
+- **How it reads.** Follow `/sales-outbound` steps 5 and 6, exactly as written there. When the draft offers a call,
+  the usual next step, read the meeting host's calendar first and offer three real windows in 台北時間 (the fixed
+  slot block, house wording). Mirror their own words, add one short paragraph of substance before the ask, match
+  their language, and sign off as the runner. Run only those two steps: its step 4 inserts a new deal, and this lead
+  already has one.
 - **The runner signs; the meeting host's calendar gives the slots** (owner, 2026-11-18: `SKB-146`, its calendar
   half corrected by `SKB-147`). Whoever runs the sweep, Peter or the sales DRI (業務 DRI), signs with their own name.
   The slots come from the calendar of the person who will hold the call, never the sender's. **For a discovery call
   the host is Peter, calendar id `<your-company-contact-email>`** (Atlas `get_knowledge`, key `company.contact-email`,
-  on the `zynkr-atlas` MCP server; the value is on its `value:` line). That line is this skill's one named host. A
-  sweep the DRI runs reads Peter's calendar from the DRI's session, so it must be shared with the DRI's Google account
+  on the `zynkr-atlas` MCP server; the value is on its `value:` line). That line is this skill's one named host. The
+  first call with a lead is a discovery call, also when they asked for a demo.
+  A sweep the DRI runs reads Peter's calendar from the DRI's session, so it must be shared with the DRI's Google account
   with See all event details. Not shared, free/busy only, or no value in Atlas means no slots: the draft asks which
   times suit them, the report says why, and the runner's own calendar never stands in. The rest is `/sales-outbound`
   step 5 and step 6, not restated here.
@@ -467,7 +520,9 @@ event details, or 未擬 and the connected account when step 6 found the mailbox
 the runner's), then the gate's one line for every lead an open deal already holds (step 3.5), so the
 owner can be told. In the 標籤 column name the values applied; a lead whose tags were not applied says
 `標籤建議已記在 note` and why. In the 研究 column write 公司 note, 聯絡人兩三行, 沿用本次對話的研究,
-待研究 (research could not run here, step 4b) or 沒跑 and why. Then the 待研究 lines, any owner at or over the open-deal cap (step 4.5), the proposals found under the Inbound Sales label (sender · subject · one line),
+待研究 (research could not run here, step 4b) or 沒跑 and why. Then the 待研究 lines, any owner at or over the
+open-deal cap (step 4.5), the service questions to hand to support (name · email · what they asked), the ones for
+Peter (name · email · what they want), the mails someone had already answered (name · who replied),
 each lead whose price question goes on to the proposal (`報價交 /sales-proposal-writer`),
 any `[[NEEDS PETER]]` drafts (and, when the 知識庫 walk failed, that it did, so every price
 answer waited), and state the headline in prose (e.g. "Created 2 deals +
@@ -492,6 +547,11 @@ answer waited), and state the headline in prose (e.g. "Created 2 deals +
 - **The folder waits for qualified.** A lead is not a project yet. `/project-init`
   opens the numbered folder once discovery qualifies the deal, so a lead that never
   converts leaves no orphan folder, and one skill numbers every project (D2).
+- **The title decides, not the answer.** Until 2026-12-23 the website search matched two
+  `Interest:` answers, so it missed every form that said Zynkr CRM, 預約 Demo or 還不確定, and would have missed
+  one sent through a translated page. The website writes the title itself, so it is the same for every visitor.
+- **Anyone's reply counts.** Teammates answer some of these forms from their own mailboxes. A check of the
+  runner's sent mail alone finds nothing there, and the same person would hear from Zynkr twice.
 - **One owner per inbox.** /zynkr-support used to draft KB answers on the same
   Inbound Sales threads this skill logged, so a lead could get two drafts. The sales
   inboxes are this skill's now, and the Support inbox is /zynkr-support's.
@@ -501,7 +561,7 @@ answer waited), and state the headline in prose (e.g. "Created 2 deals +
 
 ## Defaults you can safely assume (and Peter can override later)
 
-`stage=new` · `service_tier=advisory (顧問訂閱)`, or `workshop` (企業培訓) for a training lead (`{{SERVICE_TIER}}` above) · `priority=medium` ·
+`stage=new` · `service_tier` by what they ask for (`{{SERVICE_TIER}}` above; `advisory`, which the CRM shows as 顧問訂閱, when they name nothing) · `priority=medium` ·
 `lead_source=content` for a website inquiry (the enum has no "website" value; `content` is the closest; an Inbound Sales lead follows step 4)
 · `value=NULL` (unknown at intake) · `close_date=today+30`. They are passed
 explicitly on the `create_deal` call in step 4 — if Peter asks to change one,
