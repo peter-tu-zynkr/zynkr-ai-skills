@@ -2,33 +2,35 @@
 name: sales-manager
 sheetId: "2.46"
 description: >-
-  The conductor of the Zynkr sales family — it decides which sales skill a given
+  Your weekly sales tasks, pipeline reviews, and the right sales skill for any
+  input. The conductor of the Zynkr sales family: it decides which skill an
   input needs, chains them when a job takes more than one, and reads the CRM
   across deals to say which ones need attention now. It owns the deal lifecycle;
-  the eight skills under it each own one step. Three modes: ROUTE (one input →
+  the eight skills under it each own one step. Four modes: ROUTE (one input →
   the right child skill), SEQUENCE (a job that needs two or more, e.g. triage a
   whole event survey with sales-client-sourcing then run sales-outbound on each
-  Hot Lead row), and REVIEW (deal-level pipeline sweep — what is stalled, what
-  has no next step, whose follow-up task is overdue, whose draft is still
-  unsent). It may write to the CRM, but never silently: every change is proposed
-  as one batch and applied only on a single confirmation. Trigger on
-  /sales-manager or when Peter says "什麼 deal 該追", "業務進度盤點", "pipeline
-  review", "這週業務要做什麼", "幫我看一下 CRM 有什麼卡住", "handle this lead"
+  Hot Lead row), REVIEW (deal-level pipeline sweep — what is stalled, what has
+  no next step, whose follow-up is overdue, whose draft is unsent), and WEEK
+  (one person's focus this week, off the weekly page 業務進度追蹤, with its link).
+  It may write to the CRM, but never silently: every change is proposed as one
+  batch and applied only on a single confirmation. Trigger on /sales-manager or
+  when Peter says "my weekly tasks", "這週業務要做什麼", "什麼 deal 該追",
+  "業務進度盤點", "pipeline review", "幫我看一下 CRM 有什麼卡住", "handle this lead"
   without naming a skill, or hands over sales input and wants the whole job done
-  rather than one step of it. Distinct from zynkr-gm (the company-level GM brief
-  across every LOB — this one is the sales pipeline only, and never writes a
-  weekly narrative), project-client-status and project-governance (the
-  consulting portfolio), and zynkr-skills (which routes the whole skill
-  ecosystem, not within sales).
+  rather than one step of it. Distinct from zynkr-gm (the company's week across
+  every LOB; this one is sales only, and never writes a weekly narrative),
+  sales-pulse (builds that page and explains its numbers), project-client-status
+  and project-governance (the consulting portfolio), and zynkr-skills (which
+  routes the whole skill ecosystem, not within sales).
 category: sales-consultant
 project: sales-manager
 platform: claude
 status: Done
 visibility: public
 author: Peter Tu
-input: "A sales input with no skill named (signal · survey sheet · card · transcript · company), or a pipeline question like 「什麼 deal 該追」. Optional: guided."
-process: "Classify into ROUTE / SEQUENCE / REVIEW → delegate to the child skills, never inline their logic → for REVIEW read the CRM across deals → propose every CRM write as ONE batch → apply on one confirmation → report."
-output: "Whatever the delegated children produced (CRM records · Gmail drafts · enriched sheet), plus for REVIEW a deal-level attention list and one confirmed batch of CRM writes."
+input: "A sales input with no skill named (signal · survey sheet · card · transcript · company), a pipeline question like 「什麼 deal 該追」, or 「my weekly tasks」. Optional: guided."
+process: "Classify into ROUTE / SEQUENCE / REVIEW / WEEK → delegate to the child skills, never inline their logic → REVIEW reads the CRM across deals, WEEK the weekly page → propose every CRM write as ONE batch → apply on one confirmation → report."
+output: "What the children produced (CRM records · Gmail drafts · enriched sheet); for REVIEW an attention list and one confirmed CRM batch; for WEEK the week's focus and the page's link."
 synergy: []
 type: agent
 skills: ["sales-client-sourcing", "sales-specialist", "sales-outbound", "sales-follow-up", "sales-research", "sales-discovery-prep", "sales-proposal-writer", "sales-close"]
@@ -49,11 +51,12 @@ before it, what should happen next, or that a deal has been sitting untouched fo
 weeks. `sales-manager` is that missing layer — the same relationship `/zynkr-slide` has
 to the three slide skills.
 
-It does three things, and **delegates everything else**:
+It does four things, and **delegates everything else**:
 
 1. **ROUTE** — one input arrives with no skill named; decide which child it belongs to.
 2. **SEQUENCE** — the job needs more than one child; run them in order and carry context.
 3. **REVIEW** — read the CRM *across* deals and say which need attention now.
+4. **WEEK** — tell one person what to focus on this week, with the link to the team's weekly page.
 
 ## The family it conducts
 
@@ -70,14 +73,18 @@ It does three things, and **delegates everything else**:
 
 **Delegate, never inline.** If you find yourself writing CRM SQL, parsing a card, or
 drafting an email body in this skill, stop — that belongs to a child. This skill's own
-output is routing decisions, sequencing, the attention list, and the batch gate.
+output is routing decisions, sequencing, the attention list, the week's focus, and the batch gate.
 
 ## How this differs from its neighbours
 
 - **`/zynkr-gm`** — the founder's company-level weekly brief across every LOB, with
   runway, KPI variance and a decisions register. `sales-manager` is the **sales pipeline
   only** and deliberately writes **no weekly narrative**: two skills narrating the same
-  week is the failure mode. When Peter wants "這週公司要幹嘛", that is `/zynkr-gm`.
+  week is the failure mode. When Peter wants "這週公司要幹嘛", that is `/zynkr-gm`. So is "what
+  should I focus on this week" when nothing says sales. "My weekly tasks" asked about sales, or
+  from a sales folder, is WEEK here: one person's tasks, with no LOB, KPI or revenue.
+- **`/sales-pulse`** — builds the weekly page 「業務進度追蹤」 every Monday and explains its numbers.
+  WEEK only reads that page.
 - **`/project-client-status`, `/project-governance`** — the consulting portfolio and its
   hygiene sweep. Different pipeline, different objects.
 - **`/zynkr-skills`** — routes the whole skill ecosystem. This one routes *within* sales.
@@ -127,9 +134,10 @@ output is routing decisions, sequencing, the attention list, and the batch gate.
 | One person's signal — DM, feedback row, enquiry, card, transcript, a company name | **ROUTE** |
 | A job that plainly needs two or more children (a whole survey sheet; "research them then write") | **SEQUENCE** |
 | A question about the pipeline — 「什麼 deal 該追」, "what's stalled", "業務進度盤點" | **REVIEW** |
+| One person's week, the asker's or a teammate's — "my weekly tasks", 「這週業務要做什麼」 | **WEEK** (step 7) |
 | Genuinely unclear | Ask **one** question, then default to ROUTE |
 
-Say which mode you picked in one sentence before acting.
+Say which mode you picked in one sentence before acting. WEEK skips that and opens with its answer.
 
 ### 2 · ROUTE — one input, one child
 
@@ -435,6 +443,95 @@ moved to `lost` whose `get_deal` read-back lacks the `loss_reason` sent or the `
 deals handed to `/sales-close` (or why none were), and exactly what the confirmed batch changed. If the batch was declined,
 say so plainly and leave the list.
 
+### 7 · WEEK — one person's focus this week
+
+The week is already on the team's page 「業務進度追蹤」, which `/sales-pulse` builds from the CRM every
+Monday. Read it, say what comes first, and end with its link. WEEK writes nothing without a yes. Its
+answer is a reply to a teammate, so step 6 and the House style Docs do not apply.
+
+1. **Find the page.** Its address is `plan.page_url` in `~/.config/zynkr/pulse.json`. Without that
+   file, it is the `Weekly plan:` line of the newest Monday mail (Gmail
+   `subject:"Sales Pulse - week of" newer_than:8d`). With neither, say no weekly page is set up here,
+   and offer REVIEW.
+2. **Read their part of it.** The person is whoever is signed in, or the one they name.
+   `read_artifact` (the `claude-artifacts` MCP server; the link works as the `slug`) from line 195, 40
+   lines at a time (earlier when the filter is not there), stopping at `<section id="deals">`:
+   - The filter button with their name holds their key in `data-o`.
+   - `<ul class="top">` has one line per person: the page's own first thing for them.
+   - An `<li class="it">` whose `data-o` includes their key is one of their rows. When it holds several
+     keys, the first is who does it. Overdue rows, if any, are in `<div class="day late">`; the rest sit
+     in cards of a day or a few days (`data-from`, `data-to`).
+   - A `<p class="cal">` line under a card is a note, such as a deal that turns stale. Use it, but do not
+     count it as a row.
+   - A time in `data-u` is UTC.
+3. **Read what people added,** with `db_list` on the same page:
+   - `weeks/<this week's Monday>/done`: a document `{"v": true}` whose id is a row's checkbox id is a
+     tick. Empty means nothing is ticked yet. Someone who can only view the page (`db_whoami` gives their
+     role) has their ticks in their own browser: say so, and do not offer to tick.
+   - `cal`, with `limit: 500`: dates added by hand, such as leave, webinars and held slots. `c` is the
+     client, `x` what, `d` a whole day or `s` to `e` in UTC, `o` whose keys (none: everyone), `m: true`
+     not settled yet. Leave out `k: "int"`, and any with the same client and start as a row.
+   - `data/users/<id>`, when the page's owner asks about their own week (`db_whoami` gives `id`, and
+     `role` says `owner`): `k: "ask"` is a question waiting for their answer, `k: "crm"` a CRM change
+     waiting for their yes. When a change closes a row's task, that work is finished and the row only
+     waits for the yes: it is never Focus.
+4. **Check what changed** since 「CRM 讀取時間」, when the page was read from the CRM:
+   - **The CRM.** `list_tasks(filter="open", limit=200)` lists everyone's; theirs go by `assignee_name`
+     (none: the deal's owner, from `get_deal`). A row whose task is there with another date or person was
+     moved; one whose task is not there was closed. A row that names several clients has a task for each;
+     「跟進一次」, 「客戶時限」 and meeting rows never had one. A task of theirs due by Sunday with no row is
+     in the CRM only, unless it is on `hold` or its deal is lost: the page leaves those out. Exactly 200
+     tasks back means the list is cut, and a missing one proves nothing.
+   - **Sent mail,** when they ask about themselves (it is their own mailbox). Gmail
+     `in:sent after:<the day before that time>`, all pages of it: a row that says to send a mail is done
+     once the mail is there. For an overdue or 「跟進一次」 row look back 14 days: the mail that settled it
+     may be older than the page.
+   - **The clock.** A meeting that is over is done.
+   - **「五封未回 → 結案 lost」 is a check, not an order.** Look for an answer first: in Gmail, and on their
+     line in `<section id="deals">` (「最後客戶往來」 is the last mail from them, meeting or stage change).
+     After an answer only the task closes; without one, REVIEW closes the deal.
+5. **Answer** in the asker's language and local time, in this shape:
+
+   ```
+   <Monday>–<Sunday> · <the person, when it is not the asker> · <N> to do, <M> done
+
+   Focus
+   1. <client> · <what to do>, by <day>. <why it comes first>
+   2. …
+   3. …
+
+   The rest
+   <day>: <client> · <what to do>; …
+
+   Waiting for your answer: <the questions this week needs>. The rest, and <J> CRM changes, are on the page
+   Behind on the page: <row> was done on <day>; <task> is in the CRM only. Tick the done ones?
+   Not read: <what>, so <what is missing>.
+
+   <the page's address>#<the id of their filter button>
+   ```
+
+   - **Focus is three at most.** The page's own line for them comes first, unless it is done. Then an
+     overdue row, the one with the nearest client date first; what a fixed date this week needs ready;
+     an invoice; a deal that turns stale. When their leave starts this week, Focus is what has to be
+     finished before it. An overdue row is for today, or for the next date it serves.
+   - **The counts** are their rows from overdue to Sunday. Done means ticked, found done in step 4, or over.
+   - **Next week stays out,** unless it needs work this week.
+   - **A line with nothing in it is left out.** The link always stays, last.
+
+**When something cannot be read,** the `Not read` line says so, and nothing is filled in from memory:
+- **The page will not open** (a claude.ai login from another organization, or a session without the page
+  tools): give the link, and list their dated tasks from `list_tasks` instead.
+- **Its cards are not this week's:** the Monday run has not updated it. Work from `list_tasks`.
+- **The CRM or Gmail is not connected:** use the other one, and give the page as of 「CRM 讀取時間」.
+
+**A tick is a note on the page.** On a yes, `db_write` sets `weeks/<this week's Monday>/done/<checkbox id>`
+to `{"v": true, "at": "<now, ISO>"}`. It closes nothing in the CRM: the task behind the row is closed
+through the batch gate (step 5), or it is back on the page next Monday.
+
+**Before 2026-12-28 the page is the older, hand-kept one:** its filter buttons have no `id`. There the ticks
+are in `done`, the owner's questions and CRM changes in the page itself (`id="waiting"` and `id="batch"`,
+near line 840), a row with no CRM task says nothing, and the link is the bare address.
+
 ---
 
 ## Modes
@@ -455,6 +552,8 @@ say so plainly and leave the list.
   on customers, and a deal wrongly marked `lost` has nothing to raise its hand. One batch,
   one confirmation keeps the speed and keeps the veto. It mirrors what `sales-outbound`
   already does with email: prepare, don't send.
+- **WEEK reads the page, not the pipeline.** The team works from one page. A second list built from the
+  CRM would disagree with it by Tuesday, so WEEK points at the page and says where it is behind.
 - **Deal-level only, by decision.** The portfolio view lives here rather than in a
   separate skill (a second skill would likely never get built, and "I forgot to chase that
   deal" is the pain that motivated this one) — but it is fenced to deal-level facts so it
