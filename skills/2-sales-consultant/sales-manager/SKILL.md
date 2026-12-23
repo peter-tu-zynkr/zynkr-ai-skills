@@ -486,7 +486,21 @@ answer is a reply to a teammate, so step 6 and the House style Docs do not apply
      `in:sent after:<the day before that time>`, all pages of it: a row that says to send a mail is done
      once the mail is there. For an overdue or 「跟進一次」 row look back 14 days: the mail that settled it
      may be older than the page.
-   - **The clock.** A meeting that is over is done.
+   - **The calendar,** when they ask about themselves (it is their own calendar). The page and the CRM
+     keep a meeting at its old time after it moves. Read Google Calendar for this Monday to Sunday, all
+     pages, and pair each meeting that has a time (a row, a note line or a `cal` date) with one event:
+     first where the time matches and so does the person or the title, then by person or title alone. An
+     event pairs once. Skip `m: true`: it is not settled yet.
+     - Paired at another time: it belongs there.
+     - They declined it: it is off, so leave it out.
+     - No event, and their key is the first or the only one: keep it open and say so, even when the page's
+       time has passed. It is off, it moved to another week, or nobody put it in.
+     - No event, and it is someone else's or everyone's: go by the page's time.
+     - A coming event with one of their clients (read the names in `<section id="deals">`) that the page
+       does not have: add it to its day.
+   - **The clock.** A meeting is done once it is over, by the calendar's time. When the calendar was not
+     read, go by the page's time, do not offer to tick it, and `Not read` says that a meeting may have
+     moved.
    - **「五封未回 → 結案 lost」 is a check, not an order.** Look for an answer first: in Gmail, and on their
      line in `<section id="deals">` (「最後客戶往來」 is the last mail from them, meeting or stage change).
      After an answer only the task closes; without one, REVIEW closes the deal.
@@ -504,7 +518,8 @@ answer is a reply to a teammate, so step 6 and the House style Docs do not apply
    <day>: <client> · <what to do>; …
 
    Waiting for your answer: <the questions this week needs>. The rest, and <J> CRM changes, are on the page
-   Behind on the page: <row> was done on <day>; <task> is in the CRM only. Tick the done ones?
+   Behind on the page: <row> was done on <day>; <meeting> moved to <day>, <time>; <meeting> is not on your
+   calendar this week; <task> is in the CRM only. Tick the done ones?
    Not read: <what>, so <what is missing>.
 
    <the page's address>#<the id of their filter button>
@@ -522,7 +537,7 @@ answer is a reply to a teammate, so step 6 and the House style Docs do not apply
 - **The page will not open** (a claude.ai login from another organization, or a session without the page
   tools): give the link, and list their dated tasks from `list_tasks` instead.
 - **Its cards are not this week's:** the Monday run has not updated it. Work from `list_tasks`.
-- **The CRM or Gmail is not connected:** use the other one, and give the page as of 「CRM 讀取時間」.
+- **The CRM, Gmail or the calendar is not connected:** use the others, and give the page as of 「CRM 讀取時間」.
 
 **A tick is a note on the page.** On a yes, `db_write` sets `weeks/<this week's Monday>/done/<checkbox id>`
 to `{"v": true, "at": "<now, ISO>"}`. It closes nothing in the CRM: the task behind the row is closed
