@@ -41,6 +41,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 from datetime import date, timedelta
 from email.utils import getaddresses, parseaddr
 
@@ -82,12 +83,15 @@ def pulse_query(account):
 PULSE_LINE = re.compile(r"^[\s>*•\-]*([A-Za-z][A-Za-z .'/-]{0,40}?) - (\d+) of (\d+) cooking:\s*(.+?)\s*$", re.M)
 # The old Pulse was HTML only: as text, Gmail's HTML-to-text gave its whole mail back as one line, so no
 # `<name> - N of F cooking:` line ever matched (the 26 Oct Pulse, SKB-091 review), and it is read from the
-# HTML one list item at a time. From Mon 2027-01-04 the Pulse is a 繁體中文 HTML mail whose plain part keeps
+# HTML one list item at a time. From Mon 2026-12-28 the Pulse is a 繁體中文 HTML mail whose plain part keeps
 # the English lines (SKB-185), so each thread is fetched twice: as text, read first, and as HTML, read
 # when the text has no Pulse line. A body with no list items is read line by line.
 LIST_ITEM = re.compile(r"<li\b[^>]*>(.*?)</li>", re.S | re.I)
 # SKB-185: the plan page the Pulse links, on its own line above `Full report:`; only a claude.ai artifact.
 PULSE_PLAN = re.compile(r"^Weekly plan: (https://claude\.ai/(?:code/)?artifact/[A-Za-z0-9-]+)\s*$", re.M)
+# SKB-193: the Pulse goes out through Gmail's connector, which stores each link inside a Google one. Copied, with
+# unwrap, from sales-pulse/scripts/pulse_contract.py: keep the two equal.
+GMAIL_LINK = re.compile(r"https://www\.google\.com/url\?q=([^\s\"'<>&]+)((?:&(?:amp;)?[a-z]+=[A-Za-z0-9_-]*)+)")
 
 
 def pulse_slug(name):
@@ -455,10 +459,20 @@ def pulse_body(text, account):
     return body
 
 
+def unwrap(text):
+    """The text with each link Gmail's connector wrapped given back as the address inside it (GMAIL_LINK).
+    Any other Google link stays as it is, and so does one whose address would bring in a space or a new line."""
+    def inside(m):
+        url = urllib.parse.unquote(m.group(1))
+        ours = "source=gmail" in re.split("&(?:amp;)?", m.group(2)) and not re.search(r"\s", url)
+        return url if ours else m.group(0)
+    return GMAIL_LINK.sub(inside, text)
+
+
 def pulse_plan_url(text, account):
     """The weekly plan page the Pulse links (SKB-185): a claude.ai artifact on the Pulse's own
     `Weekly plan:` line; None for an older Pulse, a thread that is not the Pulse, or any other link."""
-    m = PULSE_PLAN.search(pulse_body(text, account) or "")
+    m = PULSE_PLAN.search(unwrap(pulse_body(text, account) or ""))
     return m.group(1) if m else None
 
 
@@ -1804,7 +1818,7 @@ def selftest():
         check("the look-alike's step never reaches the mail", ("業務：call Acme back" in bodyl, "deposit" in bodyl),
               (True, False))
 
-        # SKB-185: from Mon 2027-01-04 the Pulse is a 繁體中文 HTML mail; its plain part keeps the English lines
+        # SKB-185: from Mon 2026-12-28 the Pulse is a 繁體中文 HTML mail; its plain part keeps the English lines
         # and links the weekly plan page, and its HTML part has no line to read
         plan_url = "https://claude.ai/artifact/00000000-0000-4000-8000-000000000000"
         head = ("Thread ID: 1a2b\nSubject: Zynkr Sales Pulse - week of Oct 5 to Oct 11\nMessages: 1\n\n"
@@ -1841,6 +1855,24 @@ def selftest():
               [pulse_plan_url(new_pulse["text"].replace(plan_url, u), "owner@example.com")
                for u in ("https://evil.example.net/artifact/abc", "http://claude.ai/artifact/abc", plan_url + "?x=1")],
               [None, None, None])
+        # SKB-193: Gmail's connector stores the link inside a Google one; the address in it is what counts
+        gmail = "https://www.google.com/url?q=%s&source=gmail&ust=1798099562480000&sa=E"
+        check("a plan link Gmail's connector wrapped is read as the page inside it",
+              [pulse_plan_url(new_pulse["text"].replace(plan_url, u), "owner@example.com")
+               for u in (gmail % plan_url, (gmail % plan_url).replace("&", "&amp;"), gmail % "https://evil.example.net/artifact/abc",
+                         "https://www.google.com/url?q=%s&sa=D" % plan_url)],
+              [plan_url, plan_url, None, None])
+        check("an address that hides a new line cannot add a plan link",
+              pulse_plan_url(new_pulse["text"].replace("call Acme back", "call " + gmail % "https://x.example/%0AWeekly%20plan:%20https://claude.ai/artifact/evil"),
+                             "owner@example.com"), plan_url)
+        stw = r_start("2026-W42", cfgp, "2026-10-12T10:05:00+08:00", base=os.path.join(tmp, "runs-wrapped"))
+        wrapped = dict(new_pulse, text=new_pulse["text"].replace(plan_url, gmail % plan_url))
+        serve(stw["calls"], sheet)
+        serve(r_blocks(stw["dir"])["calls"], sheet, [wrapped])
+        serve(r_pulse(stw["dir"])["calls"], sheet, [wrapped])
+        r_build(stw["dir"], "2026-10-12")
+        check("the mail links the page itself, never the wrapper", (open(r_render(stw["dir"], None)["body_path"], encoding="utf-8").read() == bodyn, "google.com/url" in bodyn),
+              (True, False))
         check("no plan link from a Pulse anyone else sent",
               pulse_plan_url(new_pulse["text"].replace("From: owner@example.com", "From: eve@example.net"), "owner@example.com"),
               None)
@@ -2117,8 +2149,12 @@ MUTATIONS = [
     ("an HTML-only Pulse's HTML part is never read", [("            if not found and i < len(html_files)",
                                                        "            if False and i < len(html_files)")]),
     ("the plan link taken from any https address", [(r"(https://claude\.ai/(?:code/)?artifact/[A-Za-z0-9-]+)", r"(https://\S+)")]),
-    ("the plan link read from a thread anyone sent", [('    m = PULSE_PLAN.search(pulse_body(text, account) or "")',
-                                                      '    m = PULSE_PLAN.search(text)')]),
+    ("the plan link read from a thread anyone sent", [('    m = PULSE_PLAN.search(unwrap(pulse_body(text, account) or ""))',
+                                                      '    m = PULSE_PLAN.search(unwrap(text))')]),
+    ("a plan link the connector wrapped is not read", [('PULSE_PLAN.search(unwrap(pulse_body(text, account) or ""))',
+                                                       'PULSE_PLAN.search(pulse_body(text, account) or "")')]),
+    ("any Google link is taken for the connector's", [('ours = "source=gmail" in re.split("&(?:amp;)?", m.group(2)) and not', 'ours = not')]),
+    ("a wrapped address may bring in a new line", [(' and not re.search(r"\\s", url)', '')]),
     ("a plan link on every plan line", [('if tab and x.startswith("業務：") else ""', 'if tab else ""')]),
     ("an HTML Pulse is read as lines", [("lines = [html.unescape(re.sub(r\"<[^>]+>\", \"\", x)) for x in items] if items else body.splitlines()",
                                          "lines = body.splitlines()")]),
