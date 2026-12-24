@@ -26,10 +26,11 @@ npx skills add https://github.com/peter-tu-zynkr/zynkr-ai-skills --skill sales-d
 
 Turn what we already know about a client into a plan for the 30-minute discovery call: two hypotheses worth
 testing, the questions to ask (each with why we ask it, what the client will probably say, and how to respond),
-and the agenda mail that goes out the day before. The plan is saved as one note on the deal for the deal owner, who
-runs the call. Each hypothesis is tested in the call by its own question. No CRM tool reads a deal's timeline, so
-after the call the deal owner pastes the note's two hypothesis lines into `/sales-discovery`, whose summary records
-whether each one held.
+and the agenda mail that goes out the day before. The plan is saved as one note on the deal, for the **host**, who
+holds the call, and for the deal owner, who prepares it and does the tasks after it. They are not always the same
+person. Each hypothesis is tested in the call by its own question. No CRM tool reads a deal's timeline, so after the
+call the deal owner pastes the note's two hypothesis lines into `/sales-discovery`, whose summary records whether
+each one held.
 
 > **Where this fits:** `/sales-outbound` (the reply that books the call) → `/sales-research` (the company brief) →
 > **`/sales-discovery-prep`** → the call → `/sales-discovery` (the needs summary, which says whether each hypothesis
@@ -49,9 +50,10 @@ client. Expected answers are guesses and are labelled as guesses.
 3. `mcp__zynkr__get_company(id=<company_id>)` and `mcp__zynkr__get_contact(id=<contact_id>)`. Address the contact by
    the name **they write** (their mail signature or the CRM record). Never derive a name from a meeting transcript.
 4. Compare the runner with the deal's owner: `mcp__zynkr__whoami` gives the runner's id as `owner_id`, and `get_deal`
-   gives the deal's. The deal owner runs the call and signs the agenda mail. When the two differ, Step 6 drafts no
-   mail and the report says 「請交易負責人在自己的對話跑」; the note in Step 7 is still written. A deal with no
-   owner has nobody to sign the mail: ask who runs the call before Step 6.
+   gives the deal's. The deal owner signs and sends the agenda mail, whoever hosts the call (Step 3 finds the host).
+   When the runner is not the deal owner, Step 6 drafts no mail and the report says 「請交易負責人在自己的對話跑」;
+   the note in Step 7 is still written. A deal with no owner has nobody to sign the mail: ask who owns it before
+   Step 6.
 
 ## Step 2 — Gather what we already know
 
@@ -78,8 +80,16 @@ It holds the four-step questioning logic, the question groups (痛點 · 決策�
 reason for each question, the opening line, the boss opener, and the agenda-mail template. Also read
 `company.sales-pipeline-rules` for the 客戶時限 rule.
 
+**The host is whoever the note's 執行 line says holds the call (主持會議).** Read it there every time. Never assume it is
+the deal's owner, and never go from memory: when the host changes, that line changes and this skill follows.
+
+- The line gives a name → that person. It gives a role → whoever has that role on this deal (交易負責人 is the deal's owner).
+- The line names nobody, or the calendar event from Step 2 lists people on our side and the host is not among them →
+  ask who holds this call.
+
 **Atlas not reachable, or the note is not served in this workspace** (a public install outside Zynkr) → use
-`references/question-bank.md` in this folder, and say in the report which source was used.
+`references/question-bank.md` in this folder, and say in the report which source was used. That file names no host:
+ask who holds the call.
 
 ## Step 4 — Write two hypotheses
 
@@ -125,6 +135,8 @@ out yet (search the sent mail for the meeting date). Otherwise skip, and say why
 
 - Fill the bank's agenda template: the contact's name as they write it, the date and time (台北時間) and the link
   from the calendar event, the sender's name from Step 1. Unknown values stay as ＜＞ placeholders, named in the report.
+- **When the host is not the sender,** add one line under the agenda, so the client knows whom they will meet:
+  「這場會議由 <主持人> 主持。」 When they are the same person, add nothing.
 - Write it in the language of the client's own mail.
 - **前置準備, when the call needs something from the client.** The template already asks for one recent example
   and invites colleagues. When a hypothesis or the brief needs more (a sample file, a person in the room, a figure,
@@ -143,7 +155,7 @@ mcp__google-workspace__draft_gmail_message(
   body_format="html", include_signature=true)
 ```
 
-**Never send it.** The person running the call reads it and sends it.
+**Never send it.** The deal owner reads it and sends it.
 
 ## Step 7 — Preview, confirm once, write the note
 
@@ -162,7 +174,7 @@ Note body (zh-TW):
 
 ```text
 [會前準備] <公司名> 探索會議
-會議：<日期 時間（台北時間）或「時間未定」>｜出席：<客戶方>／<我方>
+會議：<日期 時間（台北時間）或「時間未定」>｜主持：<主持人>｜出席：<客戶方>／<我方>
 依據：🔎 AI 背景研究 <日期>；往來信件 <n> 封；題庫 <Atlas sales.sop-discovery-call 或 references 備份>
 
 兩個假設（推測）
@@ -190,9 +202,10 @@ are known (`/sales-follow-up` or the deal owner).
 ## Step 8 — Report
 
 Three lines: the deal and the call time; the note written (or not) and the question count; the agenda draft
-(drafted, skipped and why, or placeholders left). Then name the next step: after the call, give the transcript and
-this note's two 假設 lines to `/sales-discovery`, whose summary says whether each held, then the transcript to
-`/sales-follow-up` for the follow-up mail. `/sales-follow-up` on its own never checks the hypotheses.
+(drafted, skipped and why, or placeholders left). When the host is not the runner, add a fourth: send <主持人> the
+deal's link, so they read the note before the call. Then name the next step: after the call, the deal owner gives the
+transcript and this note's two 假設 lines to `/sales-discovery`, whose summary says whether each held, then the
+transcript to `/sales-follow-up` for the follow-up mail. `/sales-follow-up` on its own never checks the hypotheses.
 
 ## House style
 
