@@ -2,7 +2,7 @@
 
 - **Private. Never commit.** The real config holds Drive IDs, emails, trigger and connector IDs; this repo is public, so only `config.example.json` (placeholders) lives here.
 - Location: `~/.config/zynkr/gm.json` (override with env `ZYNKR_GM_CONFIG=<path>`). Create it by copying `config.example.json` and filling every `<...>` value; keep `onboarding_master.never_write = true`.
-- The skill loads it at step 0 of every local run; a missing or placeholder value → fail loud (`config: sources.main_tracker.id unset`), never guess an ID.
+- The skill loads it at step 0 of every local run; a missing or placeholder value → fail loud (`config: sources.main_tracker.id unset`), never guess an ID. One key is the exception: without `sources.decision_log` the brief still goes out, and block 08 says the log was not read.
 - Cloud routine: the routine prompt is rendered from this file — `references/routine-prompt.tmpl` carries `{{sources.<key>.id}}` / `{{period.*}}` / `{{recipients}}` / `{{routine.*}}` placeholders that are substituted with these values on the local machine, then pasted into the routine. The rendered prompt is private too; only the template is committed.
 - Roles → meaning: see `source-map.md`. `people{}` maps tracker `負責人` names to emails for asks and 1-on-1 packets.
 - Rotate: when a doc is renamed/moved or a trigger is recreated, edit only this file; the skill files never change. A new period is the same kind of edit: see *Switching to a new period* below.
@@ -25,6 +25,7 @@
 | `sources.plan_docs` | one plan Doc per LOB. An open set: any keys, each with the Doc's `id`. The routine's prompt prints each key with its `id` and nothing else an entry holds. A retired Doc may keep its pointer under `<key>_archived`, which nothing reads |
 | `sources.livestream_upstream_folders` | one folder per livestream series, where its 直播筆記 notes are filed. An open set: the keys are curate-livestream-transcripts' series labels, each with the folder's `id`. The brief checks that every note there has its summary in `sources.livestream_notes_folder` |
 | `sources.sales_pulse` | `subject_prefix` and `page_url` of the weekly sales pulse mail |
+| `sources.decision_log` | the GM's decision log: `tabs.answers` (every answer the GM gave) and `tabs.unanswered` (every question nobody answered). The Sheet's other tabs may be named under `tabs` too, with any key: the brief ignores them, and the knowledge check then does not report them as new |
 | `people` | tracker `負責人` name → email |
 | `routine` | the Monday routine: trigger id, cron, connectors, model, `subject_prefix` |
 | `constraints` | `runway_floor_months` · `books_stale_days` · `burn_cap_ntd_per_month` · `burn_window` |
@@ -82,3 +83,7 @@ Do it in one sitting and in this order, so that no brief and no knowledge check 
   `authoritative_tab`: rename that key;
 - add `tabs.initiatives_stale_mirror` to `sources.okr_kpi_tracker`, when the sheet keeps a stale
   copy of the tracker in a tab. Without the key the knowledge check reports that tab as new.
+
+**A config written before `sources.decision_log`** does not render either, for its three keys: `id`,
+`tabs.answers` and `tabs.unanswered`. Add the entry from `config.example.json`, with the log's own `id`
+and tab names. No such log: `id` is `none`, and the two tab names stay as the example has them.

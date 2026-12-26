@@ -43,6 +43,7 @@
     "knowledge_directory": { "id": "<doc-id>", "type": "doc" },
     "org_taxonomy": { "id": "<doc-id>", "type": "doc", "tab": "Org Taxonomy v2" },
     "move_log": { "id": "<sheet-id>", "type": "sheet", "$note": "The GM's own log Sheet. The weekly knowledge check writes one row a week to its `Check log` tab (references/knowledge-check.md → Install) and nothing else." },
+    "decision_log": { "id": "<sheet-id>", "type": "sheet", "never_write": true, "tabs": { "answers": "決定", "unanswered": "問過沒回" }, "$note": "The GM's decision log. The brief looks every question up here before it asks it (SKILL.md Step 4b). tabs.answers holds every answer the GM gave, tabs.unanswered every question nobody answered; both are found by name and their columns by header (source-map.md lists them). The Sheet's other tabs may be named here too, under any key: the brief ignores them, and the knowledge check then does not report them as new. No such log: set id to none and keep the two tab names." },
     "onboarding_master": { "id": "<doc-id>", "type": "doc", "never_write": true },
     "plan_docs": {
       "$note": "One plan Doc per LOB for the period. Any set of keys is read (lob_<n>_0 here), and the routine's prompt prints each key with its id, so a new LOB set needs no skill change. A retired Doc may keep its pointer under <key>_archived, which nothing reads.",
