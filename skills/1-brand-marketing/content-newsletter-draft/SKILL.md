@@ -145,6 +145,7 @@ Check its reply with a script, not by eye:
 - Tab 1 is 1,200–1,500 字 and Tab 2 1,200–2,000 字, counting every character except whitespace. Tab 2's count leaves out its ad boxes.
 - Tab 1 begins with the chosen opening exactly.
 - Tab 2 begins with the same sentences: with all whitespace removed from both, Tab 2 starts with the opening.
+- In both tabs every ad, or the 【CTA 待 Peter 確認】 line, sits between two sections, and two ads have at least two full sections between them.
 
 On a miss, send it back once with the numbers.
 
@@ -240,7 +241,7 @@ After the issue goes out, step 0 of the next run sets its card to `Published`, r
 - The chosen opening, word for word, with no heading.
 - 4–5 sections with `##` headings (一、二、三…) of 12 字 or fewer. Each section has 2–4 substantial multi-sentence paragraphs, not one-line social-post fragments.
 - At most 1–2 bold sentences in the whole piece.
-- The ending is 《[2.2]》 §七 結尾固定. The CTA goes on the line above the question; until Peter names it, that line is `【CTA 待 Peter 確認】`.
+- The ending is 《[2.2]》 §七 結尾固定, with no ad in it. The CTA sits higher up, between two sections (Ads, below); until Peter names it, `【CTA 待 Peter 確認】` holds that place.
 
 **Tab 2 筆友書信體版本: 1,200–2,000 字, not counting the ad boxes** (Peter raised it from 1,400 on 2026-11-09: the lower cap made every pass cut his spoken words)
 1. Open with the chosen opening's sentences, word for word, one per line. A reader's question in it is the reader's own words, never an invented 「很多人問我」 (《[3.2]》 3.5).
@@ -255,6 +256,9 @@ After the issue goes out, step 0 of the next run sets its card to `Published`, r
 **Ads (both tabs)**
 - An ad (an event, a course, any promotion) is a block of its own, never woven into the letter's sentences. In both tabs it is its own paragraphs, ending with its link. The copy file puts it between a `〔廣告〕` line and a `〔/廣告〕` line, so Kit shows it in a box, as every letter from July to September 2026 did (Peter, 2026-11-09).
 - One ad per box. The one orange `〔按鈕〕` goes in the box of the ad that matters most; any other ad ends with a `〔連結〕` row.
+- An ad sits between two sections, as a 轉場: never inside a section, never by the closing question (Peter, 2026-12-17). Pick a break where the section above has settled its point, not one whose last line leads into the next section.
+- One ad goes at the break nearest the middle of the letter. Two ads sit far apart, with at least two full sections between them, never stacked in one break (Peter, 2026-12-24).
+- An ad's first line is a bridge: one sentence, inside the box, that picks up the last line of the section above.
 
 **Language and voice**
 - zh-TW. Chinese headings and taglines carry no ending 句號; use 「·」 for series.
