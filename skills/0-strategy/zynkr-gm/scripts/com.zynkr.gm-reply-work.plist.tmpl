@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.zynkr.gm-reply-work</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/python3</string>
+        <string>-B</string>
+        <string>__HOME__/.claude/skills/zynkr-gm/scripts/reply_work.py</string>
+        <string>tick</string>
+    </array>
+    <!-- A heartbeat, not the schedule: reply_work.hours in the config says when a look is due, and
+         reply_work.enabled whether there is one. Nothing due: it ends at once and starts no session. -->
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict><key>Minute</key><integer>5</integer></dict>
+        <dict><key>Minute</key><integer>35</integer></dict>
+    </array>
+    <key>RunAtLoad</key>
+    <false/>
+    <key>StandardOutPath</key>
+    <string>__HOME__/Library/Logs/zynkr-gm-reply-work.launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/Library/Logs/zynkr-gm-reply-work.launchd.err</string>
+</dict>
+</plist>

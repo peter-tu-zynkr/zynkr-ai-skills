@@ -103,6 +103,16 @@
     "warn_days": 45,
     "keep_runs": 4
   },
+  "reply_work": {
+    "$note": "The reply worker (references/reply-work.md): what the GM's reply to a brief sets off. Off until enabled is true; `reply_work.py run --rehearse` works before that and writes nothing. `sha` is printed by a rehearsal; read the charter's boxes against the script before you record a new one.",
+    "enabled": false,
+    "since": "<YYYY-MM-DD: replies before this day are never worked>",
+    "hours": [9, 13, 17, 21],
+    "charter": { "key": "<the Atlas knowledge key of the charter>", "from": "## 一、", "to": "## 二、", "sha": "<printed by a rehearsal>" },
+    "model": "opus",
+    "hands_model": "sonnet",
+    "keep_runs": 12
+  },
   "limits": {
     "max_tokens_per_run": 120000,
     "doc_dump_dir": "~/.cache/zynkr-gm/dumps"

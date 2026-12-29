@@ -10,7 +10,8 @@ Step 4b). The script finds the earlier rows; whether they settle the question is
     decision_log.py --selftest
 
 <asks.txt> holds one question a line: the words to look it up by. A line `kind: <種類>` lists every row of
-that kind instead, one short line each; a row's id prints that row. The words go in a file and never on
+that kind instead, one short line each; a line `from: <words> <YYYY-MM-DD>` lists the rows since that day whose
+來源 holds those words; a row's id prints that row. The words go in a file and never on
 the command line, because they come from sheets other people edit and a shell would run what stands in
 them.
 
@@ -176,6 +177,11 @@ def main(argv, view=lambda log: log):
             rows = [r for r in log if (r["種類"] or "(none)") == ask[5:].strip()]
             print("\n== %s: %s" % (ask, "%d row(s)" % len(rows) if rows else "no kind of that name"))
             print("\n".join(line(r, 60) for r in rows))
+        elif ask.startswith("from:"):
+            words, _, since = ask[5:].strip().rpartition(" ")
+            rows = [r for r in log if words and iso(since) and words in r.get("來源", "") and r["day"] >= since]
+            print("\n== %s: %d row(s)" % (ask, len(rows)))
+            print("\n".join(line(r) for r in rows))
         elif ask in {r["id"] for r in log}:
             print("\n== %s\n%s" % (ask, "\n".join(line(r) for r in log if r["id"] == ask)))
         else:

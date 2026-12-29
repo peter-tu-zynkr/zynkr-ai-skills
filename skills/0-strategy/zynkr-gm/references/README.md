@@ -7,6 +7,7 @@
 | `kpi-map.md` | `kpi` step — one period's KPI Dashboard rows (AUTO/SEMI/HUMAN, fetch sketches), then the runway rule and the write rule, which hold in any period |
 | `lob-skills-seed.md` | when a next step needs an instrument — one period's LOB → instrument-skills annotation + gaps (not a registry), and who owns which weekly |
 | `knowledge-check.md` | `learn` — the weekly knowledge check: how a run works, the pinned-block table the script reads, every finding and its fix, install steps |
+| `reply-work.md` | the GM answered a brief — what the reply worker does alone, what waits, how to rehearse, install and stop it |
 | `config.example.json` + `config.README.md` | first install, and every switch to a new period — schema of the private `~/.config/zynkr/gm.json`; never commit the real one |
 | `brief-template.md` · `routine-prompt.tmpl` | authored separately — weekly/monthly brief shape and the cloud-routine prompt template |
 

@@ -30,6 +30,7 @@
 | `routine` | the Monday routine: trigger id, cron, connectors, model, `subject_prefix` |
 | `constraints` | `runway_floor_months` · `books_stale_days` · `burn_cap_ntd_per_month` · `burn_window` |
 | `knowledge_check` | the weekly check: `epoch_week`, `due`, `model`, `warn_days`, `keep_runs` |
+| `reply_work` | the reply worker (`reply-work.md`): `enabled` (nothing runs on a schedule until it is `true`), `since` (the day it starts; older replies are never worked), `hours` (when to look, on the Mac's clock), `charter` (the Atlas note `key`, the two headings `from` and `to` around its boxes, and the `sha` of that part as last checked against the script), `model` (the reader), `hands_model`, `keep_runs`, `signature` (the first line of the GM's mail signature, only when it has no linked picture), `export_dir` (where the google-workspace server saves an export; default `~/.workspace-mcp/attachments`) |
 | `limits` | a run's token cap and its dump folder |
 
 ## The period

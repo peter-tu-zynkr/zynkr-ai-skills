@@ -91,9 +91,17 @@ in the brief; when block 03 grows, it is carrying exactly that kind of prose.
 
 ---
 
-## 00 · Runway (always the first line)
+## ↩ · Since your last reply (only when there was one)
 
-One line, always present, always first:
+A strip above block 00: what the reply worker did with the GM's replies since the last brief, read
+from the decision log (`from: 的回信（自動記錄） <last Monday's date>` in the questions file, Step 4b). One line a row: the
+row's id, then what its 後來怎麼了 says, old and new values as they stand. A row that waits for a word
+comes first and ends with the exact words to send back (`<id> yes`). At most eight lines. It repeats the
+log and adds nothing. No such rows, no strip.
+
+## 00 · Runway (always the first numbered block)
+
+One line, always present, always first after the strip:
 
 `Runway <N> months · burn NT$<x>k / cap NT$<cap>k · books as of <date>`
 
@@ -166,7 +174,7 @@ exist, apply C5: say so, and make that the ask.
 a named cell, a date on a tracker row, a message sent. Never "a conversation", never "align on".
 The link goes to the cell, not the file: the reader should be typing within one click.
 
-**D6 · Never ask what the log already answers.** It holds for every question the brief puts to the
+**D6 · Never ask what the log, or the GM's own note in the tracker, already answers.** It holds for every question the brief puts to the
 GM, in this block or any other.
 
 *The same matter.* Two questions are the same matter when an answer to one would settle the other,
@@ -174,12 +182,29 @@ however each is worded. Fresh figures, other options, or a detail the answer lef
 the GM gave the month) do not make a new matter. Another month, client or item does. A shared tracker
 number alone proves nothing.
 
-*Which row decides.* The newest **answer** on the matter. Askings that got no answer count only when
-there is no answer at all, however many there were and however much later they came.
+*A note of the GM's.* A tracker row's `備註` holds entries. One opens at the start of the cell, at the start of a
+line (a list number may come first) or after a `｜`, and runs to where the next one opens; a date inside a
+sentence opens nothing, and a line or a `｜` part that starts with no date of any form belongs to the entry before
+it. An entry is such a note, and counts as an answer like a row of the log, when all three hold:
 
-| What the decision log holds on this matter | What the brief does |
+- It opens with its full date (YYYY-MM-DD), not later than today.
+- It is the GM's own. It ends signed with the GM's name alone, or the label after the date is that name alone
+  or calls it the GM's reply (`GM 回信`). Under no label, or one that names nobody, it says that the GM decided,
+  chose or confirmed it, or told someone to do it (`<GM> 定案`, `<GM> 選 A`, `<GM> 請 …`).
+- It gives an answer, not progress.
+
+Not a note of the GM's: an entry labelled or signed with someone else's name, also when it reports what the GM
+said; a meeting's entry (`週會`, `1:1`, two names); a proposal or a plan to discuss (`<GM> 提議`); an entry without
+a full date. In doubt it is not one. Its row id is `<tracker #> 備註`.
+
+*Which row decides.* The newest **answer** on the matter, by its date, whether the log holds it or a note of the
+GM's does. A note and a log row of the same day that agree are one answer: name the log's row. When they
+contradict each other, ask which one stands, with both in the `Earlier` line. Askings that got no answer count
+only when there is no answer at all, however many there were and however much later they came.
+
+| What the log and the GM's notes hold on this matter | What the brief does |
 |---|---|
-| **An answer** | Do not ask. "Not now", "skip" and `先不決定` are answers too. A source that shows another state is a change to carry out: say so in block 03's Next, with the date of the answer and its row id. Only a state that something dates after the answer (CHANGED, a dated `備註`) is new |
+| **An answer** | Do not ask. "Not now", "skip" and `先不決定` are answers too. A source that shows another state is a change to carry out: say so in block 03's Next, with the date of the answer and its row id. Only a state that something dates after the answer (CHANGED, a dated `備註` that is not a note of the GM's) is new, and a change that carries the answer out is not |
 | **An answer that waits** for a day or an event ("after the trade fair", "in spring") | Do not ask until that is over, and a loose date is over once it can no longer be true: "by the 12th" still holds the question on the 12th, "in spring" holds it until June. When the row fills `什麼時候可以再問`, wait for that instead. Then look up what came of it. Found → that is the answer. Nothing → that is what is new |
 | **An answer, and something is new** | Ask, with the `Earlier` line. Already asked again with that news, and no answer → ask it the way the row *No answer, only askings* says |
 | **An answer marked `被取代`** | It no longer stands. Judge by the rows its `後來怎麼了` names. None of them settles this choice → ask, with the `Earlier` line |
@@ -193,11 +218,11 @@ the same state seen from another side. A condition that cannot be checked, becau
 date, has not been met: block 08 says so beside that question.
 
 **Looking up** happens in what this run has read already. It opens no other mail or file: an answer
-given by mail counts once the decision log holds it.
+given by mail counts once the decision log or a note of the GM's holds it.
 
 `狀態` tells how far the work got, not whether the answer stands; only `被取代` means it does not. A
 row that settles part of a card takes that part off it. An answer met in another source counts like a
-row: name that source where the row id would go.
+row, but never a `備註` entry ruled out above: name that source where the row id would go.
 
 The `Earlier` line is one line, in one of two forms:
 
@@ -282,7 +307,7 @@ ENDS_SOON · what the brief needs from them · when they were last heard from �
 their rows in the Ledger's `Harvest` tab (any row not `quiet`), before that the newest `#週報` post
 in its `Reports` tab, else the newest weekly-log mention — plus their `卡關` line if they have one
 (a harvest `waiting` line, or Reports' 卡關). What the brief needs from the GM passes D6 first: an ask
-the decision log has answered is not listed again. A sales owner's line also gets `pipeline: N of F cooking (pulse, week of …)` (N and F copied from the pulse line)
+that the decision log or a note of the GM's has answered is not listed again. A sales owner's line also gets `pipeline: N of F cooking (pulse, week of …)` (N and F copied from the pulse line)
 from the weekly sales pulse mail (SKILL.md §3.1c). End with `GM holds <k>/<n> P0s (<pct>%)`.
 
 ## 05 · KPI off-target + missing numbers
@@ -316,7 +341,7 @@ owner or date — first, then `決議`); the strategy-level open decisions the c
 (`period.open_decisions`); DIRECTION_UNLABELLED P0s; and the Friday approval when the Ledger shows it unconfirmed
 (`Weeks` O = ok, Q empty). Overdue or undated rows are carried every week until closed.
 
-Status says what the decision log holds on the row, when it holds something: `answered <date>
+Status says what the decision log, or a note of the GM's, holds on the row, when one holds something: `answered <date>
 (<row id>)` or `asked <date>, no answer (<row id>)`. An answered row stays in the table while its
 source still shows it open, so the register stays whole, but it is no longer a question.
 
@@ -349,11 +374,11 @@ The three promoted into block 01 appear here too, marked `→ see 01`, so the re
   for <week>". A missing row is the only alarm that check has, so never drop the line.
 - The decision log ([linked](url)): `read whole: <n> answers to <date>, <m> unanswered to <date>`.
   When the newest answer is older than the last brief, add `no answer logged since the last brief`: an
-  answer nobody logged still looks open. Then one line for each question it held back: `not asked: <the
-  question, short> — answered <date> (<row id>)`, or `— asked <date>, waits for <day or event> (<row
+  answer nobody logged still looks open. Then one line for each question the log or a note of the GM's held back:
+  `not asked: <the question, short> — answered <date> (<row id>)`, or `— asked <date>, waits for <day or event> (<row
   id>)`, with `its condition cannot be checked: <why>` when that is so. Nothing held back → say so.
-  Not read → `Decision log not read: <why>. A question above may already have an answer.` This line is
-  never dropped: a question must not vanish without a trace.
+  Not read → `Decision log not read: <why>. A question above may already have an answer.`, and
+  still one `not asked` line for each question a note held back. This line is never dropped: a question must not vanish without a trace.
 - SOR docs changed in the last 7 days (name · modified date · which authoritative section).
 - Sources this run could not read, and why (not available on a scheduled run / read failed /
   not found).
@@ -433,6 +458,6 @@ Run these against the composed brief. Any "no" is a rewrite, not a note.
 4. Is every document, tab, row and cell mentioned anywhere a **hyperlink**?
 5. Is there a `[N.N]` code, `§` reference or acronym that is never expanded?
 6. Is any reference **dead** — and if so, is it reported as a finding rather than a citation?
-7. Was every question to the GM, in any block, looked up in the decision log? Does each one that
+7. Was every question to the GM, in any block, looked up in the decision log and in the tracker rows' `備註`? Does each one that
    comes back name the earlier row, and what is new or different (D6)?
 8. Read block 01 aloud. Does it sound like a person telling you what they need?

@@ -24,6 +24,10 @@
     "scripts/com.zynkr.gm-knowledge-check.plist.tmpl": {
       "count": 3,
       "why": "The XML and plist format version in the file's first three lines. Not a tracker number."
+    },
+    "scripts/com.zynkr.gm-reply-work.plist.tmpl": {
+      "count": 3,
+      "why": "The XML and plist format version in the file's first three lines. Not a tracker number."
     }
   }
 }

@@ -188,9 +188,11 @@ still goes stale. No CRM tool reads the timeline, so take the touch from these, 
 1. **The latest Monday sales pulse.** Search Gmail for `subject:"Sales Pulse - week of" newer_than:8d`
    and read the newest. "The pulse" below means its **sent time**, the message's own date, never the
    week in its subject (that names the week before). The pulse is counted from the CRM's activity
-   rows, meetings included, and its next-step lines name every stale deal with its last client
-   touch, in the words `(last client touch YYYY-MM-DD)` or `(no client touch on record)` (a contract
-   of `/sales-pulse`). A deal it names was stale that Monday. An open deal it does not name, created
+   rows, meetings included, and its plain part names every stale deal with its last client touch, in
+   the words `(last client touch YYYY-MM-DD)` or `(no client touch on record)` (a contract of
+   `/sales-pulse`): one that waits for a decision in a next-step line, one whose mails are still going
+   out in the block `Still in a mail sequence, nothing to decide yet` under them. Read both. A deal it
+   names in either place was stale that Monday. An open deal it does not name, created
    at least `stale-days` before the pulse, had a client touch in the `stale-days` before it.
 2. **Anything since the pulse.** A deal the pulse names stays stale only while nothing has happened
    since: its `last_activity_at` (`get_deal`) and its contact's (`get_contact`) are no later than the
