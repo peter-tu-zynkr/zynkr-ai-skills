@@ -133,6 +133,8 @@ Body sections, in order:
    (`SKB-166`, at most 80 characters, every number and ID kept): `Peter Tu：說「merge 86」和「merge 87」，
    合併稽核第 4 步和合併後檢查（#86、#87）`. The same line stands in for that person's `在等你：` plan line
    when `sections` kept no zh-TW line for them. Not worded, or dropped → the harvest's own text.
+   A line of the owner's that asks to send something leaves both places once the mail is found in their Sent
+   (`SKB-206`), or shows only what is still open. When that empties the section: 「上週回報的都已經寄出」.
 10. Links to the Main Tracker, the Doc and the Ledger.
 
 The 1.2 notice (`【週報】WB 10/5 那週沒有產出：週五的快照沒有記到`) goes to the owner only: a recap

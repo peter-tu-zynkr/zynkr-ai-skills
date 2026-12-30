@@ -43,7 +43,7 @@ import subprocess
 import sys
 import urllib.parse
 from datetime import date, timedelta
-from email.utils import getaddresses, parseaddr
+from email.utils import getaddresses, parseaddr, parsedate_to_datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ledger  # noqa: E402
@@ -117,12 +117,26 @@ WORD_MAX = {"業務": 60, "卡關": 80}
 KEEP = re.compile(r"(?<![\d.])\d{1,2}\.\d{2}(?![\d.])|\b[A-Z]{2,5}-\d{2,4}\b|#\d+(?![.\d])")
 WORD_PREFIX = {"業務": "業務：", "卡關": "在等你："}     # what a plan line carries before a worded line
 LATIN = re.compile(r"[A-Za-z]")
+# SKB-206: three lowercase English words in a row are an English sentence, however much Chinese it quotes
+ENGLISH_RUN = re.compile(r"(?<![A-Za-z'-])[a-z][a-z'-]*(?: [a-z][a-z'-]*){2,}(?![A-Za-z'-])")
 
 
 def english(text):
     """A sentence in English, though it may quote a Chinese name or term: more than twice as many Latin
-    letters as Chinese characters (`Grant the student the 作業本 access` is English; `陪跑營 skill demo 收尾` is not)."""
-    return len(LATIN.findall(str(text))) > 2 * len(CJK.findall(str(text)))
+    letters as Chinese characters (`Grant the student the 作業本 access` is English; `陪跑營 skill demo 收尾` is not),
+    or three lowercase English words in a row (SKB-206): a Pulse step that names five deals, or quotes a whole
+    task, holds more Chinese than English and is still an English sentence."""
+    return (len(LATIN.findall(str(text))) > 2 * len(CJK.findall(str(text)))
+            or bool(ENGLISH_RUN.search(str(text))))
+
+
+# SKB-206: the harvest is built from Claude's session records, so a mail the owner sent by hand still stands
+# there as waiting. `build` lists the owner's waiting lines that ask to send something; the run looks in the
+# owner's Sent mail, and `render --sent` takes a line out only on the evidence of a mail found there.
+SEND_ASK = re.compile(r"寄|回信|回覆|草稿|\b(?:send|sent|mail|email|reply|draft)\b", re.I)
+SENT_DAYS = 28              # how far back a sent mail can settle a line
+SENT_SHARED = 2             # how many dates or words the line and the mail's subject and To must share
+WAIT_PREFIX = "在等你："
 KIND_ZH = {"shipped": "完成", "moving": "進行中", "waiting": "在等"}
 SKILLS_LOOKBACK = 8         # weeks back the 技能更新 comparison looks for the last recorded Skills block
 DECIDED = ("決議", "放棄")                   # what the meeting settled; 行動 is a plan, 進度 a state
@@ -712,6 +726,131 @@ def build_wording(run, plan, pulse, harvest):
     return out
 
 
+def build_sent(run, plan, harvest):
+    """SKB-206: the owner's own waiting lines that ask to send something, [{"id", "src"}], for the run to look up
+    in Sent. Each line it covers carries the id: `blocker["s"]` and `plan[i]["s"]`; a plan line that is a 卡關
+    line cut short takes its id. Only the running account's mailbox can be read, so there is nothing to look up
+    when that is not the owner's (SKB-170), and nobody else's lines are ever listed."""
+    owner = ledger.owner_of(run).lower()
+    me = person_of(run, {k.lower(): v for k, v in run.get("names", {}).items()}.get(owner, ""))
+    if not me or owner != run["account"].lower():
+        return []
+    out, waits = [], {}
+
+    def new(src):
+        out.append({"id": "s%d" % (len(out) + 1), "src": " ".join(str(src).split())})
+        return out[-1]["id"]
+
+    for b in harvest["blockers"]:
+        if person_of(run, b["who"]) == me and SEND_ASK.search(b["卡關"]):
+            b["s"] = new(b["卡關"])
+            waits[WAIT_PREFIX + cut(b["卡關"], 60)] = b["s"]
+    for p in plan:
+        if person_of(run, p["who"]) == me:
+            p["s"] = [None if not x.startswith(WAIT_PREFIX) else
+                      waits.get(x) or (new(x[len(WAIT_PREFIX):]) if SEND_ASK.search(x) else None) for x in p["lines"]]
+    return out
+
+
+def tokens(text):
+    """What two texts can share: dates as M/D, English words and names of three letters or more, and each pair
+    of neighbouring Chinese characters."""
+    text = str(text).lower()
+    days = {"%d/%d" % (int(m), int(d)) for m, d in re.findall(r"(?<!\d)(?:20\d\d[-/])?(\d{1,2})[-/](\d{1,2})(?!\d)", text)}
+    return (days | set(re.findall(r"[a-z]{3,}", text))
+            | {run[i:i + 2] for run in re.findall(r"[㐀-鿿]+", text) for i in range(len(run) - 1)})
+
+
+def sent_mail_problem(d, entry, src, owner, today):
+    """Why the mail named for a line does not show that it was sent, or "" when it does: the message stands in a
+    saved Sent search, was sent by the owner in the last SENT_DAYS days, and its subject and To share at least
+    SENT_SHARED tokens with the line."""
+    mid = entry.get("message_id")
+    if not isinstance(mid, str) or not re.fullmatch(r"[0-9a-f]+", mid):
+        return "no message id"
+    try:
+        found = load_result(os.path.join(d, "sent-%s-search.txt" % entry["id"]))
+        mail = load_result(os.path.join(d, "sent-%s.txt" % entry["id"]))
+    except Refuse as e:
+        return str(e)
+    if not re.match(r"Found \d+ messages matching 'in:sent ", found):
+        return "the search was not made in Sent"
+    if mid not in re.findall(r"Message ID: ([0-9a-f]+)", found):
+        return "the message is not in the Sent search"
+    head = mail.partition("--- BODY ---")[0]
+    get = lambda name: (re.search(r"^%s: (.*)$" % name, head, re.M) or [None, ""])[1]
+    if parseaddr(get("From"))[1].strip().lower() != owner.strip().lower():
+        return "the mail is not from the owner"
+    try:
+        day = parsedate_to_datetime(get("Date")).date()
+    except (TypeError, ValueError, IndexError):
+        return "the mail has no date"
+    if not 0 <= (as_date(today) - day).days <= SENT_DAYS:
+        return "the mail was not sent in the last %d days" % SENT_DAYS
+    if len(tokens(src) & tokens(get("Subject") + " " + get("To"))) < SENT_SHARED:
+        return "the mail's subject and To do not match the line"
+    return ""
+
+
+def gate_sent(raw, facts, d, owner):
+    """{id: what is still open, "" for nothing} for the lines whose mail went, and why each other one stays as it
+    is. A `rest` is one zh-TW line within 卡關's length that keeps nothing the line did not name (its numbers)."""
+    if not raw:
+        return {}, []
+    if not isinstance(raw, dict):
+        return {}, ["sent.json is not a JSON object"]
+    asked = {x["id"]: x["src"] for x in facts.get("sent", [])}
+    kept, dropped = {}, []
+    for sid, entry in raw.items():
+        if sid not in asked:
+            dropped.append("%s: no such line" % sid)
+            continue
+        rest = entry.get("rest") if isinstance(entry, dict) else None
+        if not isinstance(rest, str):
+            dropped.append("%s: say in `rest` what is still open, \"\" for nothing" % sid)
+            continue
+        rest = " ".join(rest.split())
+        if rest.startswith(WAIT_PREFIX):
+            rest = rest[len(WAIT_PREFIX):].strip()
+        why = sent_mail_problem(d, dict(entry, id=sid), asked[sid], owner, facts["today"])
+        if not why and rest:
+            new = [n for n in re.findall(r"\d+", rest) if n not in re.findall(r"\d+", asked[sid])]
+            why = ("no zh-TW in the rest" if not CJK.search(rest)
+                   else "the rest is longer than %d" % WORD_MAX["卡關"] if len(rest) > WORD_MAX["卡關"]
+                   else "the rest names %s, the line does not" % "、".join(new) if new else "")
+        if why:
+            dropped.append("%s: %s" % (sid, why))
+        else:
+            kept[sid] = rest
+    return kept, dropped
+
+
+def apply_sent(facts, sent):
+    """The facts with each settled line taken out, or replaced by what is still open, in the plan and under 卡關."""
+    if not sent:
+        return facts
+    facts = json.loads(json.dumps(facts))
+    for p in facts["plan"]:
+        ids, ws = p.get("s") or [], p.get("w") or []
+        rows = []
+        for i, line in enumerate(p["lines"]):
+            sid, w = (ids[i] if i < len(ids) else None), (ws[i] if i < len(ws) else None)
+            if sid not in sent:
+                rows.append((line, w))
+            elif sent[sid]:
+                rows.append((WAIT_PREFIX + sent[sid], None))
+        p["lines"], p["w"] = [r[0] for r in rows], [r[1] for r in rows]
+    facts["plan"] = [p for p in facts["plan"] if p["lines"]]
+    left = []
+    for b in facts["harvest"]["blockers"]:
+        if b.get("s") not in sent:
+            left.append(b)
+        elif sent[b["s"]]:
+            left.append(dict(b, 卡關=sent[b["s"]], w=None))
+    facts["harvest"].update(blockers=left, settled=len(facts["harvest"]["blockers"]) - len(left))
+    return facts
+
+
 def gate_wording(raw, wording):
     """The zh-TW lines the run wrote ({id: line}) that may replace their English source, and why each
     other one may not. A kept line is one line, has Chinese in it, fits its kind's length, and keeps every
@@ -887,6 +1026,7 @@ def r_build(d, today):
     facts["plan"], facts["plan_dropped"] = build_plan(run, names, decisions["actions"], facts, pulse, progress["people"])
     facts["pulse_links"] = pulse_links
     facts["wording"] = build_wording(run, facts["plan"], pulse, harvest)
+    facts["sent"] = build_sent(run, facts["plan"], harvest)
     json.dump(facts, open(os.path.join(d, "facts.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     run.update(built=True)
     save_run(run)
@@ -902,7 +1042,9 @@ def r_build(d, today):
             "facts": os.path.join(d, "facts.json"),
             "tldr": "write at most 3 lines to tldr.json (a JSON list); each must cite an item # from facts.items",
             "wording": ("word %d English lines in zh-TW to wording.json ({id: line}, from facts.wording)"
-                        % len(facts["wording"])) if facts["wording"] else "none"}
+                        % len(facts["wording"])) if facts["wording"] else "none",
+            "sent": ("look up %d lines in Sent, from facts.sent, and write sent.json ({id: {message_id, rest}})"
+                     % len(facts["sent"])) if facts["sent"] else "none"}
 
 
 # ── rendering ────────────────────────────────────────────────────────────────
@@ -1076,7 +1218,7 @@ def render_html(facts, tldr, zh=None):
         else:
             o.append("<ul>%s</ul>" % "".join(li("%s：%s" % (esc(b["who"]), esc(zh.get(b.get("w")) or b["卡關"])))
                                              for b in hv["blockers"])
-                     if hv["blockers"] else "<p>沒有人回報卡關</p>")
+                     if hv["blockers"] else "<p>上週回報的都已經寄出</p>" if hv.get("settled") else "<p>沒有人回報卡關</p>")
             if hv.get("more"):
                 o.append("<p>另有沒列出的：%s（見各人的收成檔）</p>"
                          % esc("、".join("%s %d 件" % (m["who"], m["n"]) for m in hv["more"])))
@@ -1128,7 +1270,7 @@ def sent_check(to, prefix):
     return {"query": "in:sent newer_than:3d to:%s" % to.split(",")[0].strip(), "page_size": 25, "prefix": prefix}
 
 
-def r_render(d, tldr_path, wording_path=None):
+def r_render(d, tldr_path, wording_path=None, sent_path=None):
     run = load_run(d)
     if not run.get("built"):
         raise Refuse(2, "run `recap.py build` first")
@@ -1143,10 +1285,15 @@ def r_render(d, tldr_path, wording_path=None):
         raw = json.load(open(wording_path, encoding="utf-8")) if wording_path else {}
     except (OSError, ValueError) as e:
         raise Refuse(3, "cannot read the wording (%s)" % e)
+    try:
+        sent_raw = json.load(open(sent_path, encoding="utf-8")) if sent_path else {}
+    except (OSError, ValueError) as e:
+        raise Refuse(3, "cannot read the sent lines (%s)" % e)
+    sent, sent_dropped = gate_sent(sent_raw, facts, d, ledger.owner_of(run))
     zh, zh_dropped = gate_wording(raw, facts.get("wording", []))
     kept, dropped = gate_tldr(lines, facts["items"])
     subject = subject_for(facts)
-    body = render_html(facts, kept, zh)
+    body = render_html(apply_sent(facts, sent), kept, zh)
     path = os.path.join(d, "recap.html")
     open(path, "w", encoding="utf-8").write(body)
     run.update(rendered=True, subject=subject)
@@ -1157,6 +1304,7 @@ def r_render(d, tldr_path, wording_path=None):
     return {"subject": subject, "to": to, "bcc": self_copy(to, owner), "audience": audience,
             "body_path": path, "body_format": "html", "tldr_kept": len(kept), "tldr_dropped": dropped,
             "wording_kept": len(zh), "wording_left": len(facts.get("wording", [])) - len(zh), "wording_dropped": zh_dropped,
+            "sent_settled": sorted(sent), "sent_dropped": sent_dropped,
             "sent_check": sent_check(to, "【週報】%s 那週 —" % facts["label"])}
 
 
@@ -1195,6 +1343,7 @@ def main(argv=None):
     r.add_argument("--dir", required=True)
     r.add_argument("--tldr")
     r.add_argument("--wording")
+    r.add_argument("--sent")
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
@@ -1206,7 +1355,7 @@ def main(argv=None):
         elif a.cmd == "build":
             emit(r_build(a.dir, a.today))
         elif a.cmd == "render":
-            emit(r_render(a.dir, a.tldr, a.wording))
+            emit(r_render(a.dir, a.tldr, a.wording, a.sent))
         elif a.cmd == "notice":
             emit(r_notice(a.dir))
         elif a.cmd == "pulse":
@@ -1270,7 +1419,65 @@ def selftest():
           [english(x) for x in ("Grant the student the 作業本 access they asked for",
                                 "the open task 「Ann：時段信沒回」 on Ann is 6 days overdue, do it",
                                 "陪跑營藍圖、學習地圖、五份週簡報與作業 hub 已私下上線，每堂以 10 分鐘 skill demo 收尾",
-                                "等客戶回覆")], [True, True, False, False])
+                                "等客戶回覆", "Send Ann the 作業本 link")], [True, True, False, False, True])
+    check("english(): a Pulse step holding more Chinese than English is still an English sentence (SKB-206)",
+          [english(x) for x in ("follow-up due on 王小明 — 個人陪跑（6 週）、李小華 — 個人陪跑（6 週）、陳小美 — 企業內訓提案（第二階段）",
+                                "open task 「問他們要不要約下週的時間，順便確認上次說的報價單有沒有收到」 on 範例公司內訓 is 4 days overdue, do it or re-date it",
+                                "陪跑營每一堂都用 Claude Code skill demo 收尾，學員自己做一次", "等 Ann 看過 landing page 的文案和價格再上線")], [True, True, False, False])
+    # SKB-206: the owner's waiting lines a sent mail settles
+    srun = {"roster": ["Ann Lee", "Bob Wu"], "aliases": {}, "account": "Ann@example.com", "names": {"ann@example.com": "Ann"}}
+
+    def sent_facts(run):
+        hv = {"blockers": [{"who": "Ann", "卡關": "Send Bob the 10/5 recap draft"}, {"who": "Bob Wu", "卡關": "send the quote"},
+                           {"who": "Ann", "卡關": "pick a room"}]}
+        pl = [{"who": "Ann Lee", "lines": ["#1.01 寄出邀請", "在等你：Send Bob the 10/5 recap draft", "在等你：把 10/5 會後整理寄給 Bob，再選場地"],
+               "w": [None, "w1", None]},
+              {"who": "Bob Wu", "lines": ["在等你：send the quote"], "w": [None]}]
+        return {"today": "2026-10-12", "plan": pl, "harvest": hv, "sent": build_sent(run, pl, hv)}
+
+    sf = sent_facts(srun)
+    check("build_sent: only the owner's own waiting lines that ask to send, and one id for a line that stands twice",
+          ([x["src"] for x in sf["sent"]], [p.get("s") for p in sf["plan"]], [b.get("s") for b in sf["harvest"]["blockers"]]),
+          (["Send Bob the 10/5 recap draft", "把 10/5 會後整理寄給 Bob，再選場地"], [[None, "s1", "s2"], None], ["s1", None, None]))
+    check("build_sent: nothing when another account runs the loop, or the owner has no name",
+          (sent_facts(dict(srun, account="bot@example.com", owner="ann@example.com"))["sent"], sent_facts(dict(srun, names={}))["sent"]), ([], []))
+    sdir = tempfile.mkdtemp(prefix="recap-sent-")
+
+    def sent_try(rest="", mid="1a2b", q="in:sent to:bob@example.com", frm="Ann Lee <ann@example.com>", day="Mon, 5 Oct 2026 13:40:00 +0000",
+                 subject="會後整理｜10/5 Ann × Bob", sid="s1"):
+        open(os.path.join(sdir, "sent-%s-search.txt" % sid), "w", encoding="utf-8").write(
+            "Found 1 messages matching '%s':\n\n  1. Message ID: 1a2b\n     Thread ID: 1a2b\n" % q)
+        open(os.path.join(sdir, "sent-%s.txt" % sid), "w", encoding="utf-8").write(
+            "Subject: %s\nFrom: %s\nDate: %s\nMessage-ID: <x@example.com>\nTo: bob@example.com\n\n--- BODY ---\nFrom: ann@example.com\n"
+            % (subject, frm, day))
+        return gate_sent({sid: {"message_id": mid, "rest": rest}}, sf, sdir, "ann@example.com")
+
+    try:
+        check("a sent mail settles its line, and what is still open stays", (sent_try(), sent_try("在等你：場地還沒選")),
+              (({"s1": ""}, []), ({"s1": "場地還沒選"}, [])))
+        check("a mail that does not show the line was sent leaves it, with the reason",
+              [sent_try(**k)[1][0][4:] for k in (dict(mid="ffff"), dict(q="to:bob@example.com"), dict(frm="Bob <bob@example.com>"),
+                                                dict(frm='"ann@example.com" <eve@example.net>'), dict(day="Mon, 31 Aug 2026 13:40:00 +0000"),
+                                                dict(day="Tue, 13 Oct 2026 13:40:00 +0000"), dict(day="soon"), dict(subject="午餐"), dict(mid=""))],
+              ["the message is not in the Sent search", "the search was not made in Sent", "the mail is not from the owner",
+               "the mail is not from the owner", "the mail was not sent in the last 28 days", "the mail was not sent in the last 28 days",
+               "the mail has no date", "the mail's subject and To do not match the line", "no message id"])
+        check("a rest in English, too long, or with a number the line does not name is refused, and the line stays",
+              [sent_try(x)[1][0][4:] for x in ("pick a room", "選" * 81, "12/1 前選場地")],
+              ["no zh-TW in the rest", "the rest is longer than 80", "the rest names 12、1, the line does not"])
+        check("no saved mail, no rest, an unknown id or a list settles nothing",
+              (gate_sent({"s2": {"message_id": "1a2b", "rest": ""}}, sf, sdir, "ann@example.com")[0],
+               gate_sent({"s1": {"message_id": "1a2b"}, "s9": {}}, sf, sdir, "ann@example.com"), gate_sent(["s1"], sf, sdir, "ann@example.com")),
+              ({}, ({}, ['s1: say in `rest` what is still open, "" for nothing', "s9: no such line"]), ({}, ["sent.json is not a JSON object"])))
+    finally:
+        shutil.rmtree(sdir, ignore_errors=True)
+    sa = apply_sent(sf, {"s1": "", "s2": "場地還沒選"})
+    check("a settled line leaves the plan and 卡關, one with a rest shows it, and every other line stays",
+          (sa["plan"], [b["卡關"] for b in sa["harvest"]["blockers"]], sa["harvest"]["settled"], len(sf["plan"][0]["lines"])),
+          ([dict(sf["plan"][0], lines=["#1.01 寄出邀請", "在等你：場地還沒選"], w=[None, None]), sf["plan"][1]],
+           ["send the quote", "pick a room"], 1, 3))
+    check("a person whose only line is settled leaves the plan",
+          apply_sent({"plan": [{"who": "Ann", "lines": ["在等你：x"], "s": ["s1"]}], "harvest": {"blockers": []}}, {"s1": ""})["plan"], [])
     check("no wording file is no change", gate_wording({}, wd), ({}, []))
     check("a wording list is refused whole", gate_wording(["#4.05 請處理"], wd), ({}, ["wording.json is not a JSON object"]))
     bw_plan = [{"who": "Ann Lee", "lines": ["#1.01 做完", "在等你：waiting on the brief", pulse_line("call the client back"),
@@ -1724,6 +1931,32 @@ def selftest():
             check("v4: a zh-TW 卡關 line replaces its English one in 卡關 and in the plan's 在等你, the others stay",
                   ("Ann：還在等關鍵字清單" in body8w, "在等你：還在等關鍵字清單" in body8w, "needs the keyword list" in body8w,
                    "Cat：on the second page" in body8w), (True, True, False, True))
+            # SKB-206: end to end, with Ann as the owner: her line is looked up, and leaves the mail only with --sent
+            f8 = json.load(open(built8["facts"], encoding="utf-8"))
+            check("v4: with an owner the config does not name, no line is looked up", (built8["sent"], f8["sent"]), ("none", []))
+            for x in f8["harvest"]["blockers"]:
+                x["s"] = "s1" if x["who"] == "Ann" else None
+            f8["sent"] = [{"id": "s1", "src": "needs the keyword list"}]
+            kept8 = open(built8["facts"], encoding="utf-8").read()
+            json.dump(f8, open(built8["facts"], "w", encoding="utf-8"), ensure_ascii=False)
+            open(os.path.join(st8["dir"], "sent-s1-search.txt"), "w").write("Found 1 messages matching 'in:sent keyword':\n\nMessage ID: 1a2b\n")
+            open(os.path.join(st8["dir"], "sent-s1.txt"), "w").write(
+                "Subject: the keyword list\nFrom: owner@example.com\nDate: Fri, 9 Oct 2026 08:00:00 +0000\n\n--- BODY ---\nx")
+            sj8 = os.path.join(st8["dir"], "sent.json")
+            json.dump({"s1": {"message_id": "1a2b", "rest": ""}}, open(sj8, "w"))
+            out8s = r_render(st8["dir"], None, None, sj8)
+            body8s = open(out8s["body_path"], encoding="utf-8").read()
+            check("v4: a line a sent mail settles is out of 卡關, the others stay",
+                  (out8s["sent_settled"], out8s["sent_dropped"], "Ann：needs the keyword list" in body8s, "Cat：on the second page" in body8s),
+                  (["s1"], [], False, True))
+            check("v4: without --sent the mail is as it was", open(r_render(st8["dir"], None)["body_path"], encoding="utf-8").read(), body8)
+            open(sj8, "w").write("{broken")
+            try:
+                r_render(st8["dir"], None, None, sj8)
+                check("an unreadable sent.json stops render", "rendered", "refused")
+            except Refuse as e:
+                check("an unreadable sent.json stops render", e.code, 3)
+            open(built8["facts"], "w", encoding="utf-8").write(kept8)
             check("v4: a name `collect` kept apart is not read as the roster's again, and a row with no text is no line",
                   ("Ann Chen：on Chen&#x27;s desk" in body8 or "Ann Chen：on Chen's desk" in body8, "Ann：</li>" in body8,
                    "Ann Chen " in body8.split("另有沒列出的")[1].split("</p>")[0]), (True, False, False))
@@ -2224,8 +2457,24 @@ MUTATIONS = [
     ("the plan's 在等你 line not worded", [("                       else waits.get(key))", "                       else None)")]),
     ("a Chinese 卡關 listed for wording", [('b["w"] = new("卡關", b["who"], b["卡關"]) if english(b["卡關"]) else None',
                                          'b["w"] = new("卡關", b["who"], b["卡關"])')]),
-    ("an English line quoting a Chinese term not listed", [("    return len(LATIN.findall(str(text))) > 2 * len(CJK.findall(str(text)))",
-                                                            "    return not CJK.search(str(text))")]),
+    ("an English line quoting a Chinese term not listed", [("    return (len(LATIN.findall(str(text))) > 2 * len(CJK.findall(str(text)))",
+                                                            "    return (not CJK.search(str(text))")]),
+    # SKB-206
+    ("a step holding more Chinese than English not listed", [("            or bool(ENGLISH_RUN.search(str(text))))", "            or False)")]),
+    ("two English words make a zh-TW line English", [("[a-z'-]*){2,}(?!", "[a-z'-]*){1,}(?!")]),
+    ("someone else's line looked up", [('        if person_of(run, b["who"]) == me and SEND', '        if SEND')]),
+    ("the owner's lines looked up in another account's mail", [('    if not me or owner != run["account"].lower():', '    if not me:')]),
+    ("a line that asks to send nothing looked up", [(' == me and SEND_ASK.search(b["卡關"]):', ' == me:')]),
+    ("a search outside Sent believed", [("    if not re.match(r\"Found \\d+ messages matching 'in:sent \", found):", "    if False:")]),
+    ("a mail the search did not find believed", [('    if mid not in re.findall(', '    if False and mid not in re.findall(')]),
+    ("anyone's mail settles a line", [('    if parseaddr(get("From"))[1].strip().lower() != owner.strip().lower():', '    if False:')]),
+    ("a mail of any age settles a line", [('    if not 0 <= (as_date(today) - day).days <= SENT_DAYS:', '    if False:')]),
+    ("any mail settles any line", [('    if len(tokens(src) & tokens(', '    if False and len(tokens(src) & tokens(')]),
+    ("a rest may name a new number", [('else "the rest names %s, the line does not" % "、".join(new) if new else "")', 'else "")')]),
+    ("what is still open is lost", [('            elif sent[sid]:\n', '            elif False:\n')]),
+    ("a settled line stays under 卡關", [('        if b.get("s") not in sent:\n', '        if True:\n')]),
+    ("the sent lines ignored", [('render_html(apply_sent(facts, sent), kept, zh)', 'render_html(facts, kept, zh)')]),
+    ("an unreadable sent.json ignored", [('        raise Refuse(3, "cannot read the sent lines (%s)" % e)', '        sent_raw = {}')]),
     ("a copied prefix left in", [("        if t.startswith(WORD_PREFIX[w[\"kind\"]]):\n", "        if False:\n")]),
     ("an unreadable wording.json ignored", [('        raise Refuse(3, "cannot read the wording (%s)" % e)', '        raw = {}')]),
 ]

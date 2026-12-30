@@ -306,11 +306,25 @@ Pulse is an English mail, and harvests are written in English).
    nothing the source does not say. Keep every item number, PR or issue number (`#86`) and spec ID
    (`LRN-029`) it names; leave out its prefix (`業務：`, `在等你：`) and its trailing `(2026-11-18)`.
    Save `{id: line}` to `wording.json` in the run folder. With `wording: "none"`, skip this.
-6. `python3 scripts/recap.py render --dir <dir> --tldr <dir>/tldr.json --wording <dir>/wording.json` →
+   **Then look up what the owner already sent** (`SKB-206`). The harvest knows only what Claude's sessions
+   recorded, so a mail the owner sent by hand still stands there as waiting. `facts.json`'s `sent` lists the
+   owner's waiting lines that ask to send something; with `sent: "none"`, skip this. For each `{id, src}`:
+   - `search_gmail_messages` with a query that starts with `in:sent `, then `newer_than:28d` and a word or two
+     from the line (a name, a date, a topic; CJK words often miss, so try the person's address or a date too).
+     Save the result unchanged to `sent-<id>-search.txt` in the run folder. It has no subjects.
+   - Read the likely message with `get_gmail_message_content` and save the result to `sent-<id>.txt`. Two or
+     three tries at most; nothing that fits means the line stays, so leave its id out.
+   - Only when the mail plainly is what the line asks for, add `{id: {"message_id": "…", "rest": "…"}}` to
+     `sent.json`. `rest` is what the line asks for besides that mail, as one zh-TW line; `""` when there is
+     nothing else. **Write `rest` from the line alone, never from the mail:** the recap goes to the whole team.
+6. `python3 scripts/recap.py render --dir <dir> --tldr <dir>/tldr.json --wording <dir>/wording.json --sent <dir>/sent.json` →
    `subject`, `to`, `bcc` and `body_path`. Lines that cite no real item number are dropped, and it says
    which. A worded line that is not one zh-TW line within its `max`, or drops a number or ID its source
    names, is dropped too (`wording_dropped` says why): its source stays in the mail as before. With no
-   `wording` to write, leave `--wording` out.
+   `wording` to write, leave `--wording` out; with no `sent.json`, leave `--sent` out.
+   A line leaves the mail only when its message stands in the saved Sent search, is from the owner, is at most
+   28 days old, and its subject and To share two dates or words with the line. `sent_dropped` names each one
+   that failed and why, and that line stays as it was. Put `sent_settled` in the run report.
 7. **Never send twice.** `search_gmail_messages` with `sent_check.query` and `sent_check.page_size`
    exactly as `render` (or `notice`) printed them, then read the subject of each message it finds.
    One that starts with `sent_check.prefix` → this week's mail already went: do not send; receipt
