@@ -27,7 +27,8 @@ line; rendered again, it draws the overview.
 | 5 | **A store sits under the step that writes it** and lists the numbers of the steps that write it (`W`) and read it (`R`). The kit takes both from the `~>` lines; a step with no number has its line and no tag. In the overview the store draws one line, from that step, and its tags carry the rest (§7). | Where data lands, and every step that touches it, without a line for each. |
 | 6 | **Two kinds of line.** Solid is the next step. Thin dashed grey is a read or a write, and the arrow points the way the data moves. In the overview only a branch out of a gate carries a label. | The order of the work, apart from its data. |
 | 7 | **Hovering a step calls out what it touches.** Its lines stay dark, and the cards it joins by any line in the flow text, drawn or listed, stay at full strength with a heavier outline. Every other line and card fades. A keyboard reader gets the same on a linked card. | One step's connections, the listed reads and writes included, in a drawing with forty lines. |
-| 8 | **A card links to its source** when the flow text gives one: the name is underlined, and the link opens in a new tab with a tooltip saying what opens. | The skill, the note or the page behind a step, one click away. |
+| 8 | **Pressing a card opens its details** in a panel beside the drawing, at the right (a sheet at the bottom on a narrow screen): Input · Process · Output, the stores and steps it joins as buttons, the reader's part, what it relies on, why, and its source's link (§8). | What a step really does, without leaving the drawing or hunting for its step card. |
+| 8b | **A card links to its source** when the flow text gives one: in the panel on a page, and on the card itself, underlined, in a standalone SVG. | The skill, the note or the page behind a step, one click away. |
 | 9 | **The page around it.** A legend above the drawing, a box that scrolls sideways, a button that fits the whole drawing to the page's width, and a table of the steps under it, numbered as the drawing is. | The legend stays readable at any zoom, and the detail sits next to the picture. |
 
 A drawing that lacks 3, 4, 5, 7 or 8 is the old one-step-per-column drawing. Render it again.
@@ -61,7 +62,7 @@ Rules:
 1. **A link is one someone gave you or one you opened.** A step with no known source gets no
    `link=`: list it in the reply as a link still to add. Never guess an address.
 2. **Notes stay short.** A note is a few words, not the step card. Input · Process · Output stay
-   on the step cards.
+   on the step cards, and the panel shows them when the card is pressed (§8).
 3. **A gate's note** draws under the diamond, to the right of its lower corner. Keep it to two
    short lines.
 4. A line that names a step or a phase the file doesn't have, an option the kit doesn't know, or a
@@ -111,6 +112,8 @@ python3 -I <skill>/scripts/flow_svg.py render <flow.md> --embed --lang zh-TW --o
 python3 -I <skill>/scripts/flow_svg.py table  <flow.md> --lang zh-TW --out <name>-steps.html
 ```
 
+- **Two drawings on one page:** give the second one `--id <name>`, so their cards' addresses
+  (`#card-<step id>`, `#<name>-card-<step id>`) stay apart.
 - **The overview is the default.** Add `--register audit` only when someone asks for every line on
   the page (§7).
 - **`--embed`** writes one HTML fragment: the legend, the fit button, the scroll box and the
@@ -141,7 +144,10 @@ Open the page fragment in a browser (SKILL.md, DRAFT step 7) and check:
 3. No line crosses a box or lies along another line.
 4. Hover a step with several lines: its lines and the cards they join stay at full strength, and
    the rest fade. Hover a data box: every step on its tags lights, drawn line or not.
-5. Every underlined name opens the page its tooltip names.
+5. Press a card in each lane, one gate and one data box. The panel opens beside the drawing and
+   never covers the pressed card; its text says what the step really does; its buttons lead to the
+   cards they name, and its links open the page they name. Escape, the close button and a second
+   press close it. Do it again at a phone's width.
 6. The fit button shows the whole drawing; pressing it again returns to full size.
 
 `lint --layout stacked` reports an overlap or a card with too many lines before you look. Give it
@@ -181,3 +187,55 @@ writes listed on their stores)"), and the note under the legend tells the reader
 The flow text never loses a line to make the overview: the detail, the tags and the table are all
 drawn from it. The detail lives in Atlas, whose canvas draws every line, or on a page drawn with
 `--register audit` when someone asks for every line there.
+
+---
+
+## 8) The panel: what a pressed card shows
+
+Since 2026-12-29 (SKB-208) `render --embed` puts a panel beside every page drawing. A drawing whose
+cards do nothing when pressed is the old one: render it again. `--no-cards` leaves the panel out,
+for a page someone asked to keep to the picture.
+
+The kit fills the panel from what the file already says:
+
+| Part of the panel | Where it comes from |
+|---|---|
+| Number, name, kind, one line | the step's title and kind; `does=`, or the `note=` of `page:` |
+| **Input · Process · Output** | the step cards under the frontmatter, matched by number (`process-step-card.md` §2, in English or zh-TW) |
+| Reads, writes, where it comes from, where it goes next, each branch of a gate | the `flow:` lines and their labels, as buttons that open that card. The panel shows them all, the ones the overview only lists included |
+| Run by | `run=`, else the skill in `ref=` |
+| **What a data box holds** | the store directory (`process-step-card.md` §4), matched by name |
+| **What it relies on** | every `[RAG]` source its lines name, with the source's `link=` |
+
+What no other part of the file holds goes in one more list, which Atlas never reads:
+
+```yaml
+cards:
+  - "review | you=Open the invoice beside its row, then approve or reject it | say=Approve | why=Above $10k a wrong payment costs more than a look"
+  - "extract | ref=schema :: Which fields to pull, and how each is written | eg=invoices-march.csv, 42 rows"
+```
+
+| Option | What it says |
+|---|---|
+| `does=` | One line on what the step does, in the reader's words. Without it the panel shows the notes. |
+| `in=` `do=` `out=` | Input, Process (on a data box, what it holds), Output. Give one only when the step cards don't: it replaces theirs. Repeat it for a list. |
+| `eg=` | A real example: a file name, a line it wrote, a number it returned. |
+| `you=` · `turn=` · `say=` | The reader's part, the short tag beside it, and a reply they could copy. A `hitl` step always shows this part, highlighted. On any other step write it only when it tells the reader something. |
+| `ref=<step id or name>[ => https://…][ :: what it gives]` | A source, and what this step takes from it. A step id becomes a button. |
+| `why=` | The reason the step is there or works this way. |
+| `more=<label> => https://…` | A further page on this step. |
+
+Rules:
+
+1. **Every step answers "what goes in, what happens, what comes out".** `lint --layout stacked`
+   names the ones that can't (`card_bare`): write their step cards. A data box says what it holds.
+2. **Say only what the source says.** A missing reason or example stays out. "Nothing to do here,
+   it moves on to the next step" is filler: leave it out.
+3. **Write for the page's reader.** A client's page carries the client's words, and no internal
+   skill, link or file name, in the panel as on the cards.
+4. The text is plain: `` `code` `` is kept, markup is shown as typed, and `|` separates options.
+
+The panel writes no colour. Its ground is the browser's own page colour; a page with a tinted ground
+sets `--zflow-surface` on `.zflow-fig` (and `--zflow-accent` for the two marks) to its own values.
+The panel stays under the page's own bar when a `nav` or `header` is stuck to the top. With no
+script, the cards stand as a plain list under the drawing.

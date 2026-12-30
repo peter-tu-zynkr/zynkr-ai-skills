@@ -34,8 +34,13 @@ way, so `--layout canvas` places every step as the page does, less the `break` l
 a column, and draws it as Atlas draws its cards, every line included; plain `lint` checks the flow
 as Atlas will draw it.
 
-  python3 flow_svg.py render <flow.md> [--embed] [--layout stacked|canvas] [--stack 2-6] [--out F]
-                                       [--lang en|zh-TW] [--register audit|clean] [--registry P]
+Since SKB-208 a page fragment (`--embed`) also carries what each card is about: pressing a card
+opens a panel beside the drawing with its Input · Process · Output, the stores and steps it joins,
+the reader's part, what it relies on and why. The kit fills it from the step cards under the
+frontmatter, the `flow:` lines, `page:`, and one more list, `cards:`, which Atlas never reads.
+
+  python3 flow_svg.py render <flow.md> [--embed [--id NAME] [--no-cards]] [--layout stacked|canvas]
+                                       [--stack 2-6] [--out F] [--lang en|zh-TW] [--register audit|clean] [--registry P]
   python3 flow_svg.py table <flow.md> [--lang en|zh-TW] [--out F.html]
   python3 flow_svg.py lint <flow.md> [--layout canvas|stacked] [--register audit|clean] [--stack 2-6]
                                      [--lang en|zh-TW] [--json] [--registry P]
@@ -45,7 +50,8 @@ as Atlas will draw it.
   python3 flow_svg.py compare <flow.md>... --goldens <dir>
 
 render writes the SVG to --out, or to stdout; with --embed it writes an HTML fragment for a page
-(legend, fit button, scroll box, the drawing inline). table writes the steps table that goes under
+(legend, fit button, scroll box, the drawing inline, and the panel a pressed card opens; --no-cards
+leaves the panel out, and --id names a second drawing on the same page). table writes the steps table that goes under
 a drawing. lint prints validation.md's report (or --json) and
 exits 1 when any rule is broken; warnings never change the exit. Exit 2 means it could not run.
 Python 3.9, standard library only: a Mac's /usr/bin/python3 runs it with nothing to install.
@@ -1083,7 +1089,8 @@ def build(text, reg, lang='en', register='audit', path=None, layout_kind='canvas
     model = {'fm': fm, 'fm_warnings': fm_warnings, 'cuts': cuts, 'block': block, 'layout': lay,
              'title': flow_title(fm, path),
              'nodes': {}, 'routes': [], 'labels': [], 'phases': [], 'overlaps': [], 'long_labels': [],
-             'lang': lang, 'register': register, 'page': parse_page(fm, block), 'embed': embed}
+             'lang': lang, 'register': register, 'page': parse_page(fm, block), 'embed': embed,
+             'cards': parse_cards(fm, block, text)}
     if not steps:
         return model
     if layout_kind == 'stacked':
@@ -2458,6 +2465,477 @@ def steps_table(model, reg):
             % (head, '\n'.join(rows)))
 
 
+# ----------------------------------------------------------------------------------------------
+# The panel (SKB-208). Pressing a card on a page opens what that step is about beside the drawing:
+# what goes in, what happens, what comes out, the reader's own part, what it relies on and why.
+# Most of it is already in the file: Input · Process · Output in the step cards under the
+# frontmatter (process-step-card.md), and every read, write, branch and source in the `flow:` lines.
+# `cards:` adds the rest. Atlas never reads the key:
+#
+#   cards:
+#     - "<step id> | does=<one line> | in=… | do=… | do=… | out=… | eg=<a real example>"
+#     - "<step id> | you=<what the reader does> | turn=<the tag beside it> | say=<a reply to copy>"
+#     - "<step id> | ref=<step id or name>[ => https://…][ :: what it gives] | why=… | more=<label> => https://…"
+
+UI['en'].update({
+    'press': 'Press a card to see what goes in, what happens and what comes out.',
+    'panel': 'About this card', 'prev': 'Previous', 'next': 'Next', 'close': 'Close',
+    'at_step': 'Step', 'at_box': 'Data', 'ipo': 'Input · Process · Output', 'ico': 'Input · What it holds · Output',
+    'in': 'Input', 'do': 'Process', 'holds': 'Holds', 'out': 'Output', 'eg': 'Example: ',
+    'reads': 'Reads', 'writes': 'Writes', 'from': 'From', 'to': 'Next', 'by': 'Run by',
+    'you': 'Your part', 'turn_yes': 'needs a person', 'turn_no': 'nothing to do', 'say': 'You could answer',
+    'why_head': 'What it relies on · why', 'why': 'Why it works this way', 'open': 'Open',
+    'more': 'Scroll for “%s” ↓', 'more_any': 'Scroll for the rest ↓'})
+UI['zh-TW'].update({
+    'press': '按一張卡片，看它的輸入、處理和輸出',
+    'panel': '這張卡片的說明', 'prev': '上一張', 'next': '下一張', 'close': '關閉',
+    'at_step': '步驟', 'at_box': '資料', 'ipo': '輸入 · 處理 · 輸出', 'ico': '輸入 · 內容 · 輸出',
+    'in': '輸入', 'do': '處理', 'holds': '內容', 'out': '輸出', 'eg': '例子：',
+    'reads': '讀', 'writes': '寫到', 'from': '來自', 'to': '下一步', 'by': '執行',
+    'you': '你的角色', 'turn_yes': '要人回覆', 'turn_no': '不用你做', 'say': '可以這樣回',
+    'why_head': '參考依據 · 為什麼', 'why': '為什麼這樣做', 'open': '打開',
+    'more': '往下捲，看「%s」 ↓', 'more_any': '往下捲，還有 ↓'})
+
+CARD_MANY = ('in', 'do', 'out', 'eg', 'you', 'say', 'why')
+CARD_ONE = ('does', 'turn')
+STEP_CARD_RE = re.compile('\\*\\*([0-9]+(?:\\.[0-9]+)*) · (.+?)\\*\\*')
+STEP_FIELD_RE = re.compile('- (Input|Process|Output|輸入|處理|輸出)(?::|：)[ ]*(.*)\\Z')
+STEP_FIELDS = {'Input': 'in', 'Process': 'do', 'Output': 'out', '輸入': 'in', '處理': 'do', '輸出': 'out'}
+STORE_LINE_RE = re.compile('- \\*\\*(.+?)\\*\\*[ ]*(?:\\([^)]*\\)|（[^）]*）)[ ]*(?:—|–|-)[ ]*(.+)\\Z')
+NOTHING = ('', 'none', 'None', '無', '—')
+
+
+def plain_md(s):
+    """A line of the step cards as the panel shows it: a link keeps its words, bold loses its stars."""
+    s = re.sub('\\[([^\\]]+)\\]\\((?:https?://|#)[^)]*\\)', '\\1', s)
+    return js_trim(s.replace('**', ''))
+
+
+def source_name(title):
+    """`[RAG] Extraction schema v1` is `Extraction schema` in the store directory."""
+    return re.sub(' v[0-9][0-9.]*\\Z', '', re.sub('\\A\\[RAG\\][ ]*', '', title))
+
+
+def prose_cards(text):
+    """The step cards and the store directory a flow carries under its frontmatter."""
+    body = text
+    m = re.match('---[ \\t]*\\r?\\n.*?\\n---[ \\t]*(?:\\r?\\n|\\Z)', text, re.S)
+    if m:
+        body = text[m.end():]
+    cards, holds, cur = {}, {}, None
+    for raw in body.split('\n'):
+        line = raw.rstrip()
+        head = STEP_CARD_RE.match(line)
+        if head:
+            cur = {'in': [], 'do': [], 'out': []}
+            cards.setdefault(head.group(1), []).append((js_trim(head.group(2)), cur))
+            continue
+        field = STEP_FIELD_RE.match(line)
+        if field and cur is not None:
+            value = plain_md(field.group(2))
+            if value not in NOTHING:
+                cur[STEP_FIELDS[field.group(1)]].append(value)
+            continue
+        store = STORE_LINE_RE.match(line)
+        if store:
+            holds.setdefault(js_trim(store.group(1)), plain_md(store.group(2)))
+        if line and not line.startswith((' ', '-')):
+            cur = None
+    return cards, holds
+
+
+def parse_cards(fm, block, text):
+    """What the panel says about each step: the file's own step cards first, then `cards:`, which
+    replaces a field it gives. Unknown steps and options are reported and skipped, and a link that is
+    not http(s) is refused, as in `page:`."""
+    out = {'steps': {}, 'warnings': []}
+    ids = set(s['id'] for s in block['steps'])
+
+    def warn(code, detail):
+        out['warnings'].append({'code': code, 'field': 'cards', 'detail': detail})
+
+    def blank():
+        d = dict((k, []) for k in CARD_MANY)
+        d.update({'does': None, 'turn': None, 'ref': [], 'more': []})
+        return d
+
+    prose, holds = prose_cards(text)
+    for s in block['steps']:
+        d = out['steps'][s['id']] = blank()
+        number, name = split_number(s['title'])
+        found = prose.get(number) or []
+        same = [c for n, c in found if n == name]
+        got = same[0] if same else (found[0][1] if len(found) == 1 else None)
+        if got:
+            for k in ('in', 'do', 'out'):
+                d[k] = list(got[k])
+        elif s['title'] in holds or source_name(s['title']) in holds:
+            d['do'] = [holds.get(s['title']) or holds[source_name(s['title'])]]
+
+    def address(sid, value):
+        """`<label> => https://…`: the label, and the address or None when it is refused."""
+        if ' => ' not in value:
+            return value, None
+        label, url = [js_trim(x) for x in value.split(' => ', 1)]
+        if LINK_RE.match(url):
+            return label, url
+        warn('card_link_refused', '%s: %s (a link starts with https:// or http://)' % (sid, js_slice(url, 80)))
+        return label, None
+
+    given = set()
+    for raw in as_array(fm.get('cards')):
+        parts = [js_trim(p) for p in raw.split('|')]
+        sid = parts[0]
+        if sid not in ids:
+            warn('card_unknown_step', js_slice(sid, 60))
+            continue
+        d = out['steps'][sid]
+        for opt in parts[1:]:
+            eq = opt.find('=')
+            k, v = (js_trim(opt[:eq]), js_trim(opt[eq + 1:])) if eq > 0 else (None, '')
+            if not v or not (k in CARD_MANY or k in CARD_ONE or k in ('ref', 'more')):
+                warn('card_opt_unknown', '%s: %s' % (sid, js_slice(opt, 60)))
+            elif k in CARD_ONE:
+                d[k] = v
+            elif k in CARD_MANY:
+                if (sid, k) not in given:
+                    d[k] = []
+                    given.add((sid, k))
+                d[k].append(v)
+            elif k == 'ref':
+                head, gives = ([js_trim(x) for x in v.split(' :: ', 1)] + [''])[:2]
+                name, url = address(sid, head)
+                d['ref'].append((name, url, gives))
+            else:
+                name, url = address(sid, v)
+                if url:
+                    d['more'].append((name, url))
+                elif ' => ' not in v:
+                    warn('card_opt_unknown', '%s: more= needs `<label> => https://…`' % sid)
+    return out
+
+
+def bare_steps(model):
+    """The work steps whose panel would hold no Input, Process or Output of its own."""
+    return [s['id'] for s in model['block']['steps']
+            if model['layout']['lane'][s['id']] != 'db' and s['kind'] not in ('start', 'end', 'junction', 'offpage')
+            and not any(model['cards']['steps'][s['id']][k] for k in ('in', 'do', 'out'))]
+
+
+def rich(s):
+    """Escaped, with `code` kept as code."""
+    return re.sub('`([^`]+)`', '<code>\\1</code>', esc(s))
+
+
+def cards_html(model, reg, prefix=''):
+    """The panel: a bar, then one <article> per step, the steps first and the data boxes after them.
+    With no script the articles stand as a plain list under the drawing."""
+    ui, lay = UI[model['lang']], model['layout']
+    steps, flow = model['block']['steps'], model['block']['flow']
+    by_id = dict((s['id'], s) for s in steps)
+    lane, at = lay['lane'], (prefix + '-card-') if prefix else 'card-'
+
+    def is_db(i):
+        return lane[i] == 'db'
+
+    def link(url, label, aria=None):
+        return '<a href="%s" target="_blank" rel="noopener"%s>%s</a>' % (
+            esc(url), ' aria-label="%s"' % esc(aria) if aria else '', esc(label))
+
+    def hop(i, label=''):
+        number, name = split_number(by_id[i]['title'])
+        return '<button type="button" class="zc-hop" data-go="%s">%s%s%s</button>' % (
+            esc(i), '<b>%s</b>' % esc(number) if number else '', esc(name), '<small>%s</small>' % esc(label) if label else '')
+
+    def hops(head, items):
+        if not items:
+            return ''
+        return '<div class="zc-hops">%s%s</div>' % ('<span>%s</span>' % esc(head) if head else '',
+                                                    ''.join(hop(i, lab) for i, lab in items))
+
+    def texts(lines):
+        if len(lines) > 1:
+            return '<ul>%s</ul>' % ''.join('<li>%s</li>' % rich(x) for x in lines)
+        return '<p>%s</p>' % rich(lines[0]) if lines else ''
+
+    def part(head, body, cls='', tag=''):
+        return '<div class="zc-s%s"><h4>%s%s</h4>%s</div>' % (cls, esc(head), tag, body) if body else ''
+
+    def article(s):
+        sid, d, pg = s['id'], model['cards']['steps'][s['id']], model['page']['steps'].get(s['id'], {})
+        number, name = split_number(s['title'])
+        box = is_db(sid)
+        ins = [e for e in flow if e['to'] == sid and e['from'] in by_id]
+        outs = [e for e in flow if e['from'] == sid and e['to'] in by_id]
+
+        def ends(lines, end, want):
+            return [(e[end], e['label'] or '') for e in lines if want(e)]
+
+        def spine(e):
+            return e['role'] == 'spine'
+        does = d['does'] or ' · '.join(pg.get('note') or [])
+        head = ('<header class="zc-h">%s<h3>%s</h3><span class="zc-chip">%s</span>%s</header>'
+                % ('<span class="zc-n">%s</span>' % esc(number) if number else '', esc(name),
+                   esc(reg['_role'][s['kind']]['label'][model['lang']]), '<p class="zc-does">%s</p>' % rich(does) if does else ''))
+        rows = []
+        if box:
+            rows.append((ui['in'], texts(d['in']) + hops('', ends(ins, 'from', lambda e: True))))
+            rows.append((ui['holds'], texts(d['do'])))
+            rows.append((ui['out'], texts(d['out']) + hops('', ends(outs, 'to', lambda e: True))))
+        else:
+            before = ends(ins, 'from', lambda e: spine(e) or not is_db(e['from']))
+            rows.append((ui['in'], texts(d['in']) + ('' if d['in'] else hops(ui['from'], before))
+                         + hops(ui['reads'], ends(ins, 'from', lambda e: not spine(e) and is_db(e['from'])
+                                                  and by_id[e['from']]['kind'] != 'knowledge'))))
+            run = pg.get('run') or (('/' + s['ref']) if s['ref'] and not s['ref'].startswith('atlas:') else None)
+            rows.append((ui['do'], texts(d['do']) + ('<p class="zc-by"><span>%s</span><code>%s</code></p>'
+                                                     % (esc(ui['by']), esc(run)) if run else '')))
+            after = ends(outs, 'to', lambda e: spine(e) or not is_db(e['to']))
+            if s['kind'] in ('gate', 'junction') or len([1 for i, lab in after if lab]) > 1:
+                nxt = '<ul class="zc-routes">%s</ul>' % ''.join(
+                    '<li>%s%s</li>' % ('<span>%s</span>' % esc(lab) if lab else '', hop(i)) for i, lab in after) if after else ''
+            else:
+                nxt = hops(ui['to'], after)
+            rows.append((ui['out'], texts(d['out'])
+                         + hops(ui['writes'], ends(outs, 'to', lambda e: not spine(e) and is_db(e['to']))) + nxt))
+        eg = ''.join('<p class="zc-eg">%s%s</p>' % (esc(ui['eg']), rich(x)) for x in d['eg'])
+        if eg:
+            k = 1 if box else 2
+            rows[k] = (rows[k][0], rows[k][1] + eg)
+        ipo = ''.join('<dt>%s</dt><dd>%s</dd>' % (esc(a), b) for a, b in rows if b)
+        body = part(ui['ico'] if box else ui['ipo'], '<dl class="zc-ipo">%s</dl>' % ipo if ipo else '')
+        # the reader's own part: written, or a person's step, which always says so
+        if d['you'] or d['say'] or d['turn'] or s['kind'] == 'hitl':
+            yes = s['kind'] == 'hitl' or bool(d['say'])
+            mine = texts(d['you'])
+            if d['say']:
+                mine += '<div class="zc-say"><span>%s</span>%s</div>' % (esc(ui['say']), ''.join('<p>%s</p>' % rich(x) for x in d['say']))
+            tag = '<span class="zc-turn">%s</span>' % esc(d['turn'] or ui['turn_yes' if yes else 'turn_no'])
+            body += part(ui['you'], mine or ' ', ' zc-yes' if yes else '', tag)
+        # what it relies on: every knowledge source its lines name, then what `cards:` adds
+        named = dict((r[0], r) for r in d['ref'])
+        refs = []
+        for e in ins:
+            i = e['from']
+            if not box and by_id[i]['kind'] == 'knowledge' and i not in named:
+                refs.append((i, None, e['label'] or ''))
+        refs += d['ref']
+        lis = []
+        for name_, url, gives in refs:
+            if name_ in by_id:
+                far = url or (model['page']['steps'].get(name_) or {}).get('link')
+                top = hop(name_) + (link(far, ui['open'], '%s %s' % (ui['open'], split_number(by_id[name_]['title'])[1])) if far else '')
+            else:
+                top = link(url, name_) if url else '<b>%s</b>' % esc(name_)
+            lis.append('<li><div>%s</div>%s</li>' % (top, '<p>%s</p>' % rich(gives) if gives else ''))
+        rely = '<ul class="zc-refs">%s</ul>' % ''.join(lis) if lis else ''
+        far = list(d['more'])
+        if pg.get('link') and pg['link'] not in [u for n, u in far]:
+            far.insert(0, (pg.get('tip') or '%s %s' % (ui['open'], name), pg['link']))
+        if far:
+            rely += '<p class="zc-src">%s</p>' % ' '.join(link(u, n) for n, u in far)
+        if d['why']:
+            rely += '<div class="zc-why"><span>%s</span>%s</div>' % (esc(ui['why']), texts(d['why']))
+        body += part(ui['why_head'], rely)
+        return ('<article class="zc-card" id="%s%s" data-card="%s" data-line="%s">%s%s</article>'
+                % (esc(at), esc(sid), esc(sid), 'box' if box else 'step', head, body))
+
+    order = [s for s in steps if not is_db(s['id'])] + [s for s in steps if is_db(s['id'])]
+    return ('<div class="zc-side"><div class="zc-panel" role="region" aria-label="%s" aria-live="polite">\n'
+            '<div class="zc-bar" data-step="%s" data-box="%s" data-more="%s" data-rest="%s"><p class="zc-at"></p>'
+            '<button type="button" class="zc-btn zc-back">%s</button><button type="button" class="zc-btn zc-next">%s</button>'
+            '<button type="button" class="zc-btn zc-drop">%s</button></div>\n%s\n'
+            '<button type="button" class="zc-more" tabindex="-1" hidden></button></div></div>\n'
+            % (esc(ui['panel']), esc(ui['at_step']), esc(ui['at_box']), esc(ui['more']), esc(ui['more_any']),
+               esc(ui['prev']), esc(ui['next']), esc(ui['close']), '\n'.join(article(s) for s in order)))
+
+
+# Colour-free, as the rest of the fragment. The panel has to be opaque, so its ground is the page's
+# `--zflow-surface`, or the browser's own Canvas; `--zflow-accent` colours two rules if the page sets it.
+CARDS_CSS = '''<style>
+.zflow-fig{--zc-ground:var(--zflow-surface,Canvas);--zc-mark:var(--zflow-accent,currentColor);--zc-line:color-mix(in srgb,currentColor 18%,transparent);--zc-edge:color-mix(in srgb,currentColor 32%,transparent);--zc-tint:color-mix(in srgb,var(--zc-mark) 9%,transparent)}
+.zc-js .zflow .nd{cursor:pointer}
+.zc-js .zflow .nm{text-decoration:none}
+.zflow .nd:focus{outline:none}
+.zflow .nd:focus-visible>:first-child{stroke-width:3}
+.zflow .zc-ring{fill:none;stroke:currentColor;stroke-width:4.5;stroke-dasharray:none;stroke-linejoin:round;vector-effect:non-scaling-stroke;pointer-events:none}
+.zflow .e.zc-on{stroke-width:2.6}
+svg.zflow.zc-calm .e,svg.zflow.zc-calm .nd{opacity:1!important}
+@media (hover:none){.zc-js svg.zflow .e,.zc-js svg.zflow .nd{opacity:1!important}}
+.zc-panel{box-sizing:border-box;max-width:760px;margin:14px auto 0;border:1.5px solid var(--zc-edge);border-radius:14px;background:var(--zc-ground);text-align:left}
+.zc-panel *{box-sizing:border-box}
+.zc-panel :is(p,ul,dl,dd,h3,h4){margin:0}
+.zc-panel :is(h3,h4,dt,b){font-weight:600}
+.zc-panel button{font:inherit;color:inherit;cursor:pointer}
+.zc-panel :is(button,a):focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.zc-panel code{font-size:.9em;overflow-wrap:anywhere}
+.zc-js .zc-panel{max-width:none;margin:0;position:sticky;z-index:4;overflow-y:auto;overscroll-behavior:contain}
+.zc-bar,.zc-more{display:none}
+.zc-js .zc-more:not([hidden]){position:sticky;bottom:0;z-index:2;display:block;width:100%;height:52px;margin-top:-52px;padding:22px 18px 0;text-align:left;font-size:13.5px;line-height:1.5;background:linear-gradient(transparent,var(--zc-ground) 40%);border:0}
+.zc-js .zc-bar{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:6px;padding:8px 12px 8px 18px;background:var(--zc-ground);border-bottom:1px solid var(--zc-line);line-height:1.5}
+.zc-panel .zc-at{margin-right:auto;font-size:13.5px;opacity:.78;font-variant-numeric:tabular-nums;white-space:nowrap}
+.zc-panel .zc-btn{min-height:40px;padding:5px 13px;font-size:13.5px;font-weight:500;background:transparent;border:1px solid var(--zc-edge);border-radius:999px;white-space:nowrap}
+.zc-panel .zc-btn:hover:not(:disabled),.zc-panel .zc-hop:hover{border-color:var(--zc-mark)}
+.zc-panel .zc-btn:disabled{opacity:.45;cursor:default}
+.zc-card{padding:15px 18px 22px;display:flex;flex-direction:column;gap:12px;font-size:14.5px;line-height:1.65}
+.zc-js .zc-card:not(.on){display:none}
+.zflow-fig:not(.zc-js) .zc-card+.zc-card{border-top:1px solid var(--zc-line)}
+.zc-h{display:flex;align-items:center;flex-wrap:wrap;gap:5px 9px}
+.zc-panel .zc-h h3{font-size:20px;line-height:1.35}
+.zc-n{display:inline-grid;place-items:center;min-width:27px;height:27px;border-radius:14px;padding:0 7px;background:var(--zc-tint);font-size:13.5px;font-weight:600;font-variant-numeric:tabular-nums}
+.zc-chip,.zc-turn{font-size:12px;font-weight:500;line-height:1.6;border:1px solid var(--zc-edge);border-radius:999px;padding:0 9px}
+.zc-panel .zc-does{flex-basis:100%;font-size:15.5px;line-height:1.6}
+.zc-s{border-top:1px solid var(--zc-line);padding-top:12px;display:flex;flex-direction:column;gap:7px;min-width:0}
+.zc-panel .zc-s h4{display:flex;align-items:center;gap:9px;font-size:14.5px;line-height:1.5}
+.zc-ipo{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:7px 13px;align-items:baseline}
+.zc-panel .zc-ipo dt,.zc-eg,.zc-hops>span,.zc-by span,.zc-why span,.zc-say span{font-weight:400;opacity:.78}
+.zc-ipo dd{min-width:0;display:flex;flex-direction:column;gap:6px;overflow-wrap:anywhere}
+.zc-panel .zc-s ul{padding-left:1.1em;display:flex;flex-direction:column;gap:2px}
+.zc-panel .zc-eg,.zc-by,.zc-hops>span,.zc-why span,.zc-say span{font-size:13.5px;line-height:1.6}
+.zc-by span{margin-right:7px}
+.zc-panel .zc-s .zc-routes{list-style:none;padding:0;gap:5px}
+.zc-routes li,.zc-hops{display:flex;flex-wrap:wrap;align-items:center;gap:5px 8px}
+.zc-panel .zc-hop{min-height:40px;text-align:left;font-size:13.5px;line-height:1.5;background:transparent;border:1px solid var(--zc-edge);border-radius:16px;padding:3px 12px}
+.zc-hop b{font-size:12.5px;font-variant-numeric:tabular-nums;margin-right:5px}
+.zc-hop small{font-size:12.5px;opacity:.78;margin-left:7px}
+.zc-yes{border-top:0;border-radius:10px;background:var(--zc-tint);padding:11px 14px 13px}
+.zc-say{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.zc-say p{background:var(--zc-ground);border:1px solid var(--zc-edge);border-radius:13px 13px 13px 3px;padding:5px 12px}
+.zc-panel .zc-s .zc-refs{list-style:none;padding:0;gap:8px}
+.zc-refs div{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-bottom:2px}
+.zc-refs b{overflow-wrap:anywhere}
+.zc-src{display:flex;flex-wrap:wrap;gap:2px 14px}
+.zc-why{border-left:3px solid var(--zc-mark);padding-left:12px}
+@media (min-width:880px){
+.zflow-fig.zc-js{--W:clamp(380px,35vw,480px);--all:calc(var(--zflow-w) + 2px + var(--k,0)*(var(--W) + 14px));width:min(var(--all),calc(100vw - 32px));margin-left:calc(50% - min(calc(var(--all)/2),calc(50vw - 16px)))}
+.zflow-fig.zc-js:not(.can-fit) .zflow-bar{display:flex;visibility:hidden}
+.zc-js .zc-row{display:flex}
+.zc-js .zc-row.zc-open{min-height:min(640px,calc(100vh - 76px))}
+.zc-js .zflow-scroll{flex:1 1 0;min-width:0;align-self:flex-start}
+.zc-js .zc-side{flex:none;width:calc(var(--k,0)*var(--W));margin-left:calc(var(--k,0)*14px)}
+.zc-js .zc-side.zc-move{overflow-x:clip}
+.zc-js .zc-panel{top:12px;width:var(--W);box-shadow:0 8px 26px color-mix(in srgb,currentColor 14%,transparent)}
+}
+@media (max-width:879px){
+.zc-js .zc-side:not([hidden]){display:contents}
+.zc-js .zc-panel{bottom:max(10px,env(safe-area-inset-bottom,0px));height:52vh;margin-top:14px;box-shadow:0 -10px 30px color-mix(in srgb,currentColor 17%,transparent)}
+}
+@media (hover:hover){.zc-panel .zc-btn{min-height:34px}.zc-panel .zc-hop{min-height:30px}}
+@media (max-width:520px){.zc-js .zc-bar{padding:8px 10px 8px 14px}.zc-card{padding:13px 14px 20px}.zc-panel .zc-btn{padding:5px 12px}}
+</style>'''
+CARDS_JS = '''<script>
+(function(){document.querySelectorAll('.zflow-fig:not([data-cards])').forEach(function(fig){
+  var row=fig.querySelector('.zc-row');if(!row)return;fig.setAttribute('data-cards','');
+  function one(q){return fig.querySelector(q);}
+  var svg=one('svg.zflow'),box=one('.zflow-scroll'),side=one('.zc-side'),panel=one('.zc-panel'),bar=one('.zc-bar'),more=one('.zc-more'),at=one('.zc-at'),back=one('.zc-back'),next=one('.zc-next');
+  var sheet=matchMedia('(max-width:879px)'),still=matchMedia('(prefers-reduced-motion:reduce)');
+  var text={},cards={},lines={step:[],box:[]},cur,ring=null,below=null,open=false,hit={t:-999},K=0,job=0,ride=0,head;
+  fig.querySelectorAll('.zc-card').forEach(function(a){text[a.dataset.card]=a;lines[a.dataset.line].push(a.dataset.card);});
+  cur=lines.step[0]||lines.box[0];fig.classList.add('zc-js');side.hidden=true;
+  // A card with a source was a link that left the page. Pressing it opens the panel, and the link is in there.
+  svg.querySelectorAll('a').forEach(function(a){a.replaceWith(a.querySelector('.nd'));});
+  svg.querySelectorAll('.nd').forEach(function(g){
+    var id=g.dataset.n;cards[id]=g;
+    g.setAttribute('role','button');g.setAttribute('tabindex',id===cur?'0':'-1');g.setAttribute('aria-expanded','false');
+    g.setAttribute('aria-label',Array.prototype.map.call(text[id].querySelector('.zc-h').children,function(x){return x.textContent;}).join(' '));
+  });
+  function line(id){return lines[text[id].dataset.line];}
+  // the page's own bar, when one stays at the top of the window
+  head=Array.prototype.filter.call(document.querySelectorAll('nav,header'),function(e){return !fig.contains(e)&&/sticky|fixed/.test(getComputedStyle(e).position)&&parseFloat(getComputedStyle(e).top)<8;})[0];
+  function under(){return Math.max(0,head?head.getBoundingClientRect().bottom:0)+12;}
+  function room(k){K=k;fig.style.setProperty('--k',k);}
+  function fit(){   // at the right, never taller than the part of the drawing on the screen
+    if(!open||sheet.matches){panel.style.top=panel.style.maxHeight='';rest();return;}
+    var r=row.getBoundingClientRect(),t=under();
+    panel.style.top=t+'px';panel.style.maxHeight=Math.max(280,Math.min(innerHeight-12,r.bottom)-Math.max(t,r.top))+'px';rest();
+  }
+  function rest(){   // a Mac hides the scrollbar: name the part still below
+    var low=panel.getBoundingClientRect().bottom-34;below=null;
+    more.hidden=!open||panel.scrollHeight-panel.scrollTop-panel.clientHeight<22;if(more.hidden)return;
+    text[cur].querySelectorAll('h4').forEach(function(h){if(!below&&h.getBoundingClientRect().bottom>low)below=h;});
+    more.textContent=below?bar.dataset.more.replace('%s',below.firstChild.textContent):bar.dataset.rest;
+  }
+  function place(g,middle){   // where the drawing and the page end up, measured as if the panel were open already
+    var k=K,x0=box.scrollLeft,d;room(1);
+    var b=g.firstElementChild.getBoundingClientRect(),o=box.getBoundingClientRect(),r=row.getBoundingClientRect(),view=box.clientWidth;
+    var t=under(),low=innerHeight-(sheet.matches?panel.offsetHeight+26:12),left=box.scrollLeft+b.left-o.left,right=left+b.width,x=x0,dy=0;
+    if(left<x0+16||right>x0+view-16)x=middle?left-(view-b.width)/2:left<x0+16?left-28:right+28-view;
+    x=Math.max(0,Math.min(box.scrollWidth-view,x));
+    if(b.top<t||b.bottom>low)dy=b.top-Math.max(t,(t+low-b.height)/2);
+    if(!sheet.matches){
+      var need=Math.min(panel.scrollHeight+3,low-t),up=r.top-dy,end=r.bottom-dy;
+      if(up>t&&(d=Math.min(need-low+up,up-t,b.top-dy-t))>0)dy+=d;
+      else if(end<low&&(d=Math.min(need-end+t,low-end,low-b.bottom+dy))>0)dy-=d;
+    }
+    room(k);box.scrollLeft=x0;return [x,scrollY+dy];
+  }
+  function move(x,y,k,done){   // the drawing makes room and brings the card along in one movement
+    var me=++ride,mine=++job,k0=K,x0=box.scrollLeft,y0=scrollY,t0=performance.now(),quick=still.matches||(x===x0&&Math.abs(y-y0)<1&&k===k0);
+    side.classList.add('zc-move');
+    (function step(t){
+      if(mine!==job)return;
+      var p=quick?1:Math.min(1,Math.max(0,t-t0)/300),e=1-Math.pow(1-p,3);
+      room(k0+(k-k0)*e);
+      if(me===ride){box.scrollLeft=x0+(x-x0)*e;if(y!==y0)scrollTo({left:scrollX,top:y0+(y-y0)*e,behavior:'instant'});}
+      fit();
+      if(p<1)requestAnimationFrame(step);else{side.classList.remove('zc-move');if(done)done();}
+    })(t0);
+  }
+  ['wheel','touchstart'].forEach(function(n){addEventListener(n,function(){ride++;},{passive:true});});   // the reader's own scrolling wins
+  function unmark(){
+    if(ring)ring.remove();ring=null;cards[cur].removeAttribute('aria-current');cards[cur].setAttribute('aria-expanded','false');text[cur].classList.remove('on');
+    svg.querySelectorAll('.zc-on').forEach(function(e){e.classList.remove('zc-on');});
+  }
+  function pick(id,middle){
+    var g=cards[id];if(!g)return;
+    unmark();cards[cur].setAttribute('tabindex','-1');cur=id;
+    g.setAttribute('tabindex','0');g.setAttribute('aria-current','true');g.setAttribute('aria-expanded','true');text[id].classList.add('on');
+    ring=g.firstElementChild.cloneNode(false);ring.removeAttribute('style');ring.setAttribute('class','zc-ring');svg.appendChild(ring);
+    svg.querySelectorAll('.e').forEach(function(e){if(e.dataset.a.split(' ').indexOf(id)>=0)e.classList.add('zc-on');});
+    svg.classList.add('zc-calm');
+    var L=line(id),i=L.indexOf(id);
+    at.textContent=bar.dataset[text[id].dataset.line]+' '+(i+1)+' / '+L.length;back.disabled=i===0;next.disabled=i===L.length-1;
+    open=true;side.hidden=false;row.classList.add('zc-open');panel.scrollTop=0;
+    var to=place(g,middle);move(to[0],to[1],1);
+  }
+  function drop(){
+    if(!open)return;
+    var end=function(){open=false;side.hidden=true;row.classList.remove('zc-open');fit();};
+    unmark();text[cur].classList.add('on');
+    if(sheet.matches){job++;room(0);end();}else move(box.scrollLeft,scrollY,0,end);
+    cards[cur].focus({preventScroll:true});
+  }
+  function press(id){if(open&&id===cur)drop();else pick(id);}
+  function turn(d){var L=line(cur),id=L[L.indexOf(cur)+d];if(id)pick(id,true);return id;}
+  row.addEventListener('click',function(e){   // the second half of a double click on a card doesn't count
+    var g=e.target.closest('.nd'),again=e.detail&&e.timeStamp-hit.t<500&&Math.abs(e.clientX-hit.x)+Math.abs(e.clientY-hit.y)<12;
+    if(!g&&!again)return;
+    hit=again?{t:-999}:{t:e.timeStamp,x:e.clientX,y:e.clientY};
+    e.preventDefault();e.stopPropagation();if(!again)press(g.dataset.n);
+    cards[cur].focus({preventScroll:true});
+  },true);
+  svg.addEventListener('keydown',function(e){
+    var g=e.target.closest('.nd'),d={ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1}[e.key];if(!g)return;
+    if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!e.repeat)press(g.dataset.n);}
+    else if(d){e.preventDefault();if(turn(d))cards[cur].focus({preventScroll:true});}
+  });
+  panel.addEventListener('click',function(e){var b=e.target.closest('[data-go]');if(b)pick(b.dataset.go,true);});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape')drop();});
+  document.addEventListener('mousemove',function(e){if(e.movementX||e.movementY)svg.classList.remove('zc-calm');},{passive:true});
+  more.addEventListener('click',function(){
+    var y=below?below.getBoundingClientRect().top-bar.getBoundingClientRect().bottom-12:panel.clientHeight*.7;
+    panel.scrollBy({top:y,behavior:still.matches?'auto':'smooth'});
+  });
+  panel.addEventListener('scroll',rest,{passive:true});
+  back.addEventListener('click',function(){turn(-1);});next.addEventListener('click',function(){turn(1);});
+  one('.zc-drop').addEventListener('click',drop);
+  addEventListener('scroll',fit,{passive:true});addEventListener('resize',fit);
+  function fromHash(){var a=location.hash.length>1&&document.getElementById(location.hash.slice(1));if(a&&a.dataset&&text[a.dataset.card]===a)pick(a.dataset.card,true);}
+  fromHash();addEventListener('hashchange',fromHash);addEventListener('load',fromHash);
+});})();
+</script>'''
+
+
 EMBED_CSS = '''<style>
 .zflow-fig{margin:0 0 0 calc(50% - min(calc(var(--zflow-w) / 2 + 1px),calc(50vw - 16px)));width:min(calc(var(--zflow-w) + 2px),calc(100vw - 32px));display:flex;flex-direction:column;gap:10px}
 .zflow-legend{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:13px;line-height:1.5}
@@ -2485,10 +2963,11 @@ fits();window.addEventListener('resize',fits);if(window.ResizeObserver)new Resiz
 </script>'''
 
 
-def embed_html(model, reg, svg):
+def embed_html(model, reg, svg, cards=True, prefix=''):
     """The drawing as one HTML fragment for a page: a legend that stays readable at any zoom, a
-    fit-to-width button, and the SVG inline in a box that scrolls sideways. The fragment writes no
-    colour of its own: its text and borders take the host page's."""
+    fit-to-width button, the SVG inline in a box that scrolls sideways, and beside it the panel a
+    pressed card opens (SKB-208; `cards=False` leaves it out). The fragment writes no colour of its
+    own: its text and borders take the host page's."""
     lang, ui = model['lang'], UI[model['lang']]
     nodes = model['nodes']
     roles, edge_roles = legend_items(model, reg)
@@ -2502,10 +2981,12 @@ def embed_html(model, reg, svg):
         spans.append('<span><svg viewBox="0 0 30 18" width="30" height="18" aria-hidden="true">'
                      '<path d="M1,9 H22" stroke="%s" stroke-width="%s"%s/><path d="M21,5 L29,9 L21,13 Z" fill="%s"/></svg>%s</span>'
                      % (st['stroke'], f(st['width']), dash, st['stroke'], esc(st['label'][lang])))
+    if cards:
+        spans.append('<span class="zflow-press">%s</span>' % esc(ui['press']))
     tips = [ui['hover']]
     if any(t[0] == 'tag' for nd in nodes.values() for t in nd['texts']):
         tips.append(ui['listed'] if listed_lines(model) else ui['tags'])
-    if any(nd.get('link') for nd in nodes.values()):
+    if any(nd.get('link') for nd in nodes.values()) and not cards:
         tips.append(ui['linked'])
     spans.extend('<span class="zflow-tip">%s</span>' % esc(t) for t in tips)
     width = re.search('<svg [^>]*width="([0-9.]+)"', svg).group(1)
@@ -2513,10 +2994,12 @@ def embed_html(model, reg, svg):
             '<div class="zflow-legend" aria-label="%s">\n%s\n</div>\n'
             '<div class="zflow-bar"><p class="zflow-hint">%s</p>'
             '<button type="button" class="zflow-fit" aria-pressed="false" data-fit="%s" data-actual="%s">%s</button></div>\n'
-            '<div class="zflow-scroll" tabindex="0" role="region" aria-label="%s">\n%s</div>\n'
+            '%s<div class="zflow-scroll" tabindex="0" role="region" aria-label="%s">\n%s</div>\n%s'
             '</figure>\n%s\n%s\n'
             % (width, esc(reg['version']), esc(ui['legend']), '\n'.join(spans), esc(ui['scroll']), esc(ui['fit']),
-               esc(ui['actual']), esc(ui['fit']), esc(model['title']), svg, EMBED_CSS, EMBED_JS))
+               esc(ui['actual']), esc(ui['fit']), '<div class="zc-row">\n' if cards else '', esc(model['title']), svg,
+               cards_html(model, reg, prefix) + '</div>\n' if cards else '',
+               EMBED_CSS + ('\n' + CARDS_CSS if cards else ''), EMBED_JS + ('\n' + CARDS_JS if cards else '')))
 
 
 # ----------------------------------------------------------------------------------------------
@@ -2572,7 +3055,7 @@ def lint_model(model):
             hit('parse', [], '%s: %s' % (w['code'], w['detail']))
         else:
             notes.append({'code': w['code'], 'field': w['field'], 'message': w['detail']})
-    for w in model['page']['warnings']:
+    for w in model['page']['warnings'] + model['cards']['warnings']:
         notes.append({'code': w['code'], 'field': w['field'], 'message': w['detail']})
     # col= is parsed, as Atlas parses it, and moves nothing: Atlas's canvas and the page both place a
     # step by the stacked rule (ATL-147, D-190)
@@ -2582,6 +3065,12 @@ def lint_model(model):
                           'message': '%s: col=%d moves nothing: Atlas and the page place every step by the stacked '
                                      'rule, each phase in columns of its own, in the file\'s order' % (s['id'], s['col'])})
     page_drawing = model['layout'].get('kind') == 'stacked'
+    if page_drawing:
+        bare = bare_steps(model)
+        if bare:
+            notes.append({'code': 'card_bare', 'field': 'cards',
+                          'message': 'no Input · Process · Output to show when these are pressed: %s. Write their step '
+                                     'cards below the frontmatter, or a `cards:` line' % ', '.join(bare)})
     if not steps and not any(h['rule'] == 'parse' for h in found):
         hit('parse', [], 'the file declares no steps')
     # a title or a phase name Atlas cuts: the parser keeps the first 60 or 40 characters, as Atlas's
@@ -2799,15 +3288,23 @@ def cmd_render(args):
     embed = '--embed' in args
     if embed:
         args.remove('--embed')
+    cards = '--no-cards' not in args
+    if not cards:
+        args.remove('--no-cards')
+    prefix = option(args, '--id', '')
+    if prefix and not re.match('[a-z][a-z0-9-]{0,23}\\Z', prefix):
+        raise KitError('--id takes lowercase letters, digits and dashes, starting with a letter')
+    if (prefix or not cards) and not embed:
+        raise KitError('--id and --no-cards belong to --embed')
     if len(args) != 1 or (embed and layout_kind != 'stacked'):
-        raise KitError('usage: flow_svg.py render <flow.md> [--layout stacked|canvas] [--embed] [--stack 2-6] '
+        raise KitError('usage: flow_svg.py render <flow.md> [--layout stacked|canvas] [--embed [--id NAME] [--no-cards]] [--stack 2-6] '
                        '[--registry P] [--out F] [--lang en|zh-TW] [--register audit|clean]; --embed needs the stacked layout')
     reg = load_registry(reg_path)
     model = build(read_text(args[0]), reg, lang, register, args[0], layout_kind, embed, int(stack))
     if layout_kind == 'stacked':
         svg = render_stacked(model, reg)
         if embed:
-            svg = embed_html(model, reg, svg)
+            svg = embed_html(model, reg, svg, cards, prefix)
     else:
         svg = render_svg(model, reg)
     for ov in model['overlaps']:
@@ -3404,6 +3901,60 @@ def selftest():
           'plain lint checks the detail, as Atlas draws it, and lint --layout stacked the overview, as the page does')
     print('overview: %d fixtures draw one line per data box (%d boxes; %d reads and writes listed on their stores); '
           'hover calls out every card a step joins' % (len(names), n_boxes, n_listed))
+
+    # 10. the panel (SKB-208): one card per step, filled from the file, colour-free, and nothing a
+    # `cards:` line says can reach the page as markup or as an address that is not http(s).
+    n_cards = 0
+    for name in names:
+        path = os.path.join(FIXTURES, name)
+        for lang in ('en', 'zh-TW'):
+            model = build(read_text(path), reg, lang, 'clean', path, 'stacked', True)
+            whole = embed_html(model, reg, render_stacked(model, reg))
+            got = re.findall('<article class="zc-card" id="card-([a-z0-9_]+)" data-card="([a-z0-9_]+)" data-line="(step|box)">', whole)
+            want = [s['id'] for s in model['block']['steps']]
+            check(sorted(g[0] for g in got) == sorted(want) and all(a == b for a, b, c in got),
+                  '%s (panel, %s): every step needs one card' % (name, lang))
+            check(all((c == 'box') == (model['layout']['lane'][a] == 'db') for a, b, c in got),
+                  '%s (panel, %s): a data box belongs to the data cards' % (name, lang))
+            check(set(re.findall('data-go="([^"]+)"', whole)) <= set(want), '%s (panel, %s): a button leads to a step that '
+                  'is not there' % (name, lang))
+            n_cards += len(got) if lang == 'en' else 0
+    path = os.path.join(FIXTURES, 'example-2.md')
+    model = build(read_text(path), reg, 'en', 'clean', path, 'stacked', True)
+    svg = render_stacked(model, reg)
+    whole = embed_html(model, reg, svg)
+
+    def card_of(html_, sid):
+        return re.search('<article [^>]*data-card="%s"[^>]*>.*?</article>' % sid, html_, re.S).group(0)
+    big, review, log, schema = [card_of(whole, i) for i in ('big', 'review', 'log', 'extract')]
+    check('compare each total to $10k' in big and '<span>Yes</span><button type="button" class="zc-hop" data-go="review">' in big,
+          'a gate\'s card shows its step card and each branch by name')
+    check('zc-yes' in review and 'needs a person' in review and '<p>Approve</p>' in review and 'data-go="log"' in review,
+          'a person\'s step shows their part, the replies to copy and the store it writes')
+    check('data-go="post"' in log and 'data-go="notify"' in log and 'every approved or posted invoice' in log,
+          'a store\'s card shows who writes it, who reads it and what the store directory says it holds')
+    check('Which fields to pull' in schema and 'href="https://example.com/extraction-schema"' in schema
+          and schema.count('data-go="schema"') == 1, 'a source shows once, with what it gives and its link')
+    check(not bare_steps(model), 'example-2 carries a step card for every work step: %s' % bare_steps(model))
+    style = CARDS_CSS + CARDS_JS
+    check(not re.search('#[0-9A-Fa-f]{3,8}[;},)]|rgba?\\(|https?:', style), 'the panel\'s style and script hold no colour and no address')
+    plain = embed_html(model, reg, svg, False)
+    check('zc-' not in plain and UI['en']['press'] not in plain and UI['en']['linked'] in plain, '--no-cards leaves the panel out')
+    check('id="two-card-big"' in embed_html(model, reg, svg, True, 'two'), '--id keeps two drawings\' cards apart')
+    evil = pg.replace('page:\n', 'cards:\n  - "b | does=<img src=x onerror=alert(1)> | in=`a<b` | more=Go => javascript:alert(1) | '
+                      'ref=X => data:text/html,1 :: why | size=3"\n  - "ghost | in=x"\npage:\n')
+    m = build(evil, reg, 'en', 'clean', None, 'stacked', True)
+    codes = sorted(w['code'] for w in m['cards']['warnings'])
+    check(codes == ['card_link_refused', 'card_link_refused', 'card_opt_unknown', 'card_unknown_step'],
+          '`cards:` should report its four mistakes, got %s' % codes)
+    whole = embed_html(m, reg, render_stacked(m, reg))
+    check('<img' not in whole and 'href="javascript' not in whole and 'href="data' not in whole and '<code>a&lt;b</code>' in whole,
+          'text from `cards:` is escaped, and an address that is not http(s) never becomes a link')
+    rep = lint_report('inline', m)
+    check(rep['exit'] == lint_report('inline', build(pg, reg, 'en', 'clean', None, 'stacked'))['exit']
+          and [n['message'] for n in rep['notes'] if n['code'] == 'card_bare'][0].endswith('c, d. Write their step cards '
+          'below the frontmatter, or a `cards:` line'), 'lint names the steps with nothing to show, as a note')
+    print('panel: %d cards over %d fixtures, one per step; step cards, `cards:`, links and escaping hold' % (n_cards, len(names)))
 
     if failures:
         print('selftest FAILED:')

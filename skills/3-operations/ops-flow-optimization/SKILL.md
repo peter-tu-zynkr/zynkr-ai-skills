@@ -130,7 +130,7 @@ Then point at the next stage explicitly — this skill deliberately stops before
 ```
 Next steps:
 1. If you ran this on a raw as-is map: assess automation feasibility + assign FE/BE/DB layers → ops-transformation (Stage 2–3), then re-run this pass on the redesigned flow (course Ch5 §5.5.2)
-2. Draw the streamlined spine as a swimlane flow (shape = semantics, color = ownership, V1–V14 lint), as an Atlas workflow draft or an SVG page drawing → ops-workflow-design
+2. Draw the streamlined spine as a swimlane flow (shape = semantics, color = ownership, V1–V14 lint), as an Atlas workflow draft or an SVG page drawing → ops-workflow-design (hand it the spine's step cards too: on a page, pressing a step opens its card)
 3. Iterate — re-run this pass after the process changes
 ```
 

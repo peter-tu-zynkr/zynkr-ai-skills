@@ -195,6 +195,10 @@ page:
   - "notify | note=An email with the result"
   - "schema | note=The fields step 2 pulls | link=https://example.com/extraction-schema | tip=Opens the extraction schema"
   - "log | note=Every approved or posted invoice"
+cards:
+  - "upload | eg=invoices-march.csv, 42 rows"
+  - "extract | ref=schema :: Which fields to pull, and how each is written | why=The gate after it compares totals, so a misread total must show up there"
+  - "review | you=Open the invoice beside its row, then approve or reject it | say=Approve | say=Reject: this is last year's price | why=Above $10k a wrong payment costs more than the minute it takes to look"
 ---
 ```
 

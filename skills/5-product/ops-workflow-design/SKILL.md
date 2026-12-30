@@ -9,7 +9,7 @@ status: Done
 visibility: public
 author: Peter Tu
 input: "A process description or step cards, flow text (a file, or an Atlas workflow slug), a change or lint request on a flow, or an exported chart image"
-process: "Pick the job (read · draft · edit · validate) → step cards → flow text on the FE/BE/DB convention → lint with the kit → a page drawing by default, the overview (one line per data box, hover, links), linted and looked at; an Atlas draft (the detail) on request"
+process: "Pick the job (read · draft · edit · validate) → step cards → flow text on the FE/BE/DB convention → lint with the kit → a page drawing by default (the overview; pressing a step opens its card), linted and looked at; an Atlas draft (the detail) on request"
 output: "A narrated flow with step cards, a page drawing (the overview by default), an Atlas review link (a draft, never approved), or a lint report (rule · severity · step ids · fix)"
 synergy: []
 house-style: bound
@@ -140,6 +140,9 @@ the same file drafts into Atlas or renders as a page without a change.
   `"<id> | note=… | run=… | link=https://… | tip=… | break"` for a step, and
   `"## <phase> | <one line>"` for the line under a phase's name
   (`references/page-drawing.md` §2). Atlas ignores the list, so the file still drafts unchanged.
+- **`cards:`** — optional, read by the kit only: what the panel says when a reader presses a card,
+  beyond the step cards below: the reader's part, an example, a source and why
+  (`references/page-drawing.md` §8).
 - **The prose** below the frontmatter says what the flow does, then carries the step cards and the
   store directory. Input · Process · Output live there: the grammar has no field for them.
 
@@ -191,7 +194,7 @@ One file on Python's standard library. Run it by its full path, with `-I`, from 
 install puts it at `~/.claude/skills/ops-workflow-design`.
 
 ```bash
-python3 -I <skill>/scripts/flow_svg.py render <flow.md> [--embed] [--layout stacked|canvas] [--stack 2-6] [--out <file>] [--lang en|zh-TW] [--register audit|clean] [--registry <path>]
+python3 -I <skill>/scripts/flow_svg.py render <flow.md> [--embed [--id <name>] [--no-cards]] [--layout stacked|canvas] [--stack 2-6] [--out <file>] [--lang en|zh-TW] [--register audit|clean] [--registry <path>]
 python3 -I <skill>/scripts/flow_svg.py table <flow.md> [--lang en|zh-TW] [--out <file>.html]
 python3 -I <skill>/scripts/flow_svg.py lint <flow.md> [--layout canvas|stacked] [--register audit|clean] [--stack 2-6] [--lang en|zh-TW] [--json]
 python3 -I <skill>/scripts/flow_svg.py --selftest
@@ -211,7 +214,10 @@ python3 -I <skill>/scripts/flow_svg.py --selftest
     drawing's one style block holds the hover rules and no colour. The root carries the
     registry's version (`data-flow-colours`), and the same input gives the same bytes.
   - **`--embed`** writes an HTML fragment for a page instead of a bare SVG: the legend, a
-    fit-to-width button, a box that scrolls sideways and the drawing inline.
+    fit-to-width button, a box that scrolls sideways, the drawing inline, and the panel: pressing a
+    card opens its Input · Process · Output, its reads and writes, the reader's part, its sources
+    and why, beside the drawing (`references/page-drawing.md` §8). `--id <name>` keeps a second
+    drawing on the same page apart; `--no-cards` leaves the panel out.
   - **`--layout canvas`** draws Atlas's own canvas instead: since ATL-147 it places every step as
     the page does, at most four backend steps to a column and with no `break`, and draws each card
     as Atlas does, with no notes, links or hover: a preview of how a draft will sit in Atlas, not a
@@ -420,6 +426,11 @@ A worked READ is in `references/worked-examples.md`.
      step's source is known: the skill's page, the Atlas note, the Sheet, the page that explains
      it. Never guess an address: a step with no known source gets no link, and the reply lists
      those steps as links still to add.
+   - **Fill the panel** (`references/page-drawing.md` §8): on a page, pressing a card opens its
+     details. The step cards and the store directory under the frontmatter fill it, so they are
+     part of the file, not only of the reply. Add a `cards:` line where a step has more to say: the
+     reader's part on each `hitl` step, a real example, what a source gives, why. No filler, and
+     nothing the source doesn't say.
    - **For a page**, `python3 -I <skill>/scripts/flow_svg.py render <flow.md> --embed --out
      <name>.html`, and `table <flow.md> --out <name>-steps.html` for the steps table under it.
      **For a file on its own**, `render <flow.md> --out <name>.svg`. Add `--lang zh-TW` for a
@@ -436,7 +447,8 @@ A worked READ is in `references/worked-examples.md`.
      Look for cut titles, crowded columns and lines that cross a box, and hover one step with
      several lines (`browser_hover`): its lines and the cards they join stay at full strength, and
      the rest fade. For an `--embed` fragment, wrap it
-     in a bare HTML page in that folder and open that. Fix the text and render again. When lines
+     in a bare HTML page in that folder and open that, and press a card in each lane
+     (`browser_click`), at a desktop's width and a phone's. Fix the text and render again. When lines
      crowd, give the drawing room: move a phase boundary, start a new column with `<id> | break`
      in `page:`, or send a side path out through `offpage` (`references/page-drawing.md` §3). A
      wide drawing may scroll on its page. Never squeeze it instead: no titles cut short to make
@@ -488,6 +500,9 @@ the user did not ask for.
 3. **A page drawing:** edit the flow text, lint (before and after, above), render again to the same
    path in the same view, and look (DRAFT step 7). A drawing made before 21 Nov 2026 drew every
    line in either register: rendered again, it is the overview unless you pass `--register audit`.
+   One made before 29 Dec 2026 has no panel: rendered again with `--embed`, it does, so write the
+   step cards it lacks first. A page with no flow text left is read back from its drawing
+   (`data-step`, `data-line`, the steps table) before it is rendered again.
    When the user asks for the detailed version, the same text moves to Atlas: DRAFT step 6.
 4. **Return** the review link or the SVG path, one line on what changed, the card of every step you
    added or changed (for a store or a source, its store-directory entry), the `old → new` map if
@@ -603,9 +618,12 @@ it lists. Atlas's canvas places the steps as the page does (ATL-147) and draws e
   a web of lines nobody can take in at once: a page gets the page drawing, `render`'s default.
 - **Bare cards.** A page drawing whose cards show a title and nothing else has no `page:` list.
   Write the notes and what runs each step before you render.
+- **A card that opens nothing useful.** A panel that repeats the title, or says "it moves on to the
+  next step", sends the reader back to the document. `lint --layout stacked` names the steps with no
+  Input · Process · Output (`card_bare`): write their step cards.
 - **A link nobody gave.** A `link=` is an address the user gave or one you opened. Never build one
   from a name.
-- **The drawing as an image.** An `<img>` of the SVG loses the hover and the links. Put the
+- **The drawing as an image.** An `<img>` of the SVG loses the hover, the panel and the links. Put the
   `--embed` fragment on the page.
 - **A crowded drawing squeezed to fit.** Lines that overlap or cut through a box hide which step
   feeds which. Give the drawing room (DRAFT step 7) and let it scroll; the fit button shows the
@@ -642,11 +660,11 @@ it lists. Atlas's canvas places the steps as the page does (ATL-147) and draws e
 - **Hover needs a current browser.** The fading and the call-outs use the CSS `:has()` selector. A
   browser without it shows every line and card at full strength, and a touch screen has no hover:
   the drawing still reads, the tags on each box still list every step that writes or reads it, and
-  the links still open.
+  pressing a card still opens its panel.
 - **The overview draws one line per data box.** A box that many steps read shows the rest on its
   tags, in the steps table and in the hover, not as lines. A reader who needs every line opens the
   detail: the workflow in Atlas, or the page drawn with `--register audit`.
-- **Atlas shows none of `page:`.** Notes, links and phase lines are for the page drawing; on
+- **Atlas shows none of `page:` or `cards:`.** Notes, links, phase lines and the panel are for the page drawing; on
   Atlas's canvas a step's detail comes from the skill or note its `ref=` binds.
 - **Out of scope:** sequence diagrams (message timing between services), and architecture-only
   component diagrams; for the FE/BE/DB view as a slide page, use `slide-arch-diagram`.

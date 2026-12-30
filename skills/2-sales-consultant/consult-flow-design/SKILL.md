@@ -169,7 +169,11 @@ passing:
   then line up by themselves: they always run FE · BE · DB, and a lane row
   with no step in it is left out, so a row that shows in one flow and not
   the other is part of the delta,
-- Peter's answer from step 3: Atlas drafts, or page drawings.
+- Peter's answer from step 3: Atlas drafts, or page drawings,
+- for a page drawing on an HTML page, what a reader sees when they press a
+  step: Input · Process · Output per step, and who does it, in the client's
+  words. These drawings face the client, so no internal skill, link or file
+  name goes in.
 
 The base skill owns everything visual: the flow text, the step kinds and
 their Shape × Color encoding, the register, the lint, and the look at a page

@@ -172,7 +172,7 @@ Compile all step redesigns into a single deliverable:
 
 These step numbers start the step titles in the flow text `ops-workflow-design` writes, so the flow and this blueprint can be read side by side.
 
-**`redesign` files this as the `[Blueprint]`** (Step 6, template `references/blueprint-template.md`), then hands off: `/ops-workflow-design` draws the to-be flow with these step numbers and returns an Atlas review link or an SVG path, and `/ops-prd-writer` writes the PRD from the signed BRD and this blueprint.
+**`redesign` files this as the `[Blueprint]`** (Step 6, template `references/blueprint-template.md`), then hands off: `/ops-workflow-design` draws the to-be flow with these step numbers, takes the step cards and the store directory along so that pressing a step on the page drawing opens its card, and returns an Atlas review link or an SVG path, and `/ops-prd-writer` writes the PRD from the signed BRD and this blueprint.
 
 For a run without a client, ask:
 ```
