@@ -6,8 +6,9 @@ description: >-
   input. The conductor of the Zynkr sales family: it decides which skill an
   input needs, chains them when a job takes more than one, and reads the CRM
   across deals to say which ones need attention now. It owns the deal lifecycle;
-  the eight skills under it each own one step. Four modes: ROUTE (one input →
-  the right child skill), SEQUENCE (a job that needs two or more, e.g. triage a
+  the eight skills under it each own one step. Five modes: ROUTE (one input →
+  the right child skill), REPLY (a client on an open deal answered, or a call was
+  booked, moved or cancelled: the CRM changes that follow, shown with the reply), SEQUENCE (a job that needs two or more, e.g. triage a
   whole event survey with sales-client-sourcing then run sales-outbound on each
   Hot Lead row), REVIEW (deal-level pipeline sweep — what is stalled, what has
   no next step, whose follow-up is overdue, whose draft is unsent), and WEEK
@@ -15,7 +16,8 @@ description: >-
   It may write to the CRM, but never silently: every change is proposed as one
   batch and applied only on a single confirmation. Trigger on /sales-manager or
   when Peter says "my weekly tasks", "這週業務要做什麼", "什麼 deal 該追",
-  "業務進度盤點", "pipeline review", "幫我看一下 CRM 有什麼卡住", "handle this lead"
+  "業務進度盤點", "pipeline review", "幫我看一下 CRM 有什麼卡住", "check my sales mail",
+  "客戶回信了", "book the call with this client", "handle this lead"
   without naming a skill, or hands over sales input and wants the whole job done
   rather than one step of it. Distinct from zynkr-gm (the company's week across
   every LOB; this one is sales only, and never writes a weekly narrative),
@@ -28,9 +30,9 @@ platform: claude
 status: Done
 visibility: public
 author: Peter Tu
-input: "A sales input with no skill named (signal · survey sheet · card · transcript · company), a pipeline question like 「什麼 deal 該追」, or 「my weekly tasks」. Optional: guided."
-process: "Classify into ROUTE / SEQUENCE / REVIEW / WEEK → delegate to the child skills, never inline their logic → REVIEW reads the CRM across deals, WEEK the weekly page → propose every CRM write as ONE batch → apply on one confirmation → report."
-output: "What the children produced (CRM records · Gmail drafts · enriched sheet); for REVIEW an attention list and one confirmed CRM batch; for WEEK the week's focus and the page's link."
+input: "A sales input with no skill named (signal · survey sheet · card · transcript · company), a pipeline question like 「什麼 deal 該追」, a client's answer or a booked call on an open deal, or 「my weekly tasks」. Optional: guided."
+process: "Classify into ROUTE / REPLY / SEQUENCE / REVIEW / WEEK → delegate to the child skills, never inline their logic → REVIEW reads the CRM across deals, WEEK the weekly page, REPLY one deal → propose every CRM write as ONE batch → apply on one confirmation → report."
+output: "What the children produced (CRM records · Gmail drafts · enriched sheet); for REPLY one deal's CRM batch beside the reply; for REVIEW an attention list and one confirmed CRM batch; for WEEK the week's focus and the page's link."
 synergy: []
 type: agent
 skills: ["sales-client-sourcing", "sales-specialist", "sales-outbound", "sales-follow-up", "sales-research", "sales-discovery-prep", "sales-proposal-writer", "sales-close"]
@@ -51,12 +53,14 @@ before it, what should happen next, or that a deal has been sitting untouched fo
 weeks. `sales-manager` is that missing layer — the same relationship `/zynkr-slide` has
 to the three slide skills.
 
-It does four things, and **delegates everything else**:
+It does five things, and **delegates everything else**:
 
 1. **ROUTE** — one input arrives with no skill named; decide which child it belongs to.
 2. **SEQUENCE** — the job needs more than one child; run them in order and carry context.
 3. **REVIEW** — read the CRM *across* deals and say which need attention now.
 4. **WEEK** — tell one person what to focus on this week, with the link to the team's weekly page.
+5. **REPLY** — a client on an open deal answered, or a call moved; show what that changes in the CRM
+   without being asked.
 
 ## The family it conducts
 
@@ -73,7 +77,8 @@ It does four things, and **delegates everything else**:
 
 **Delegate, never inline.** If you find yourself writing CRM SQL, parsing a card, or
 drafting an email body in this skill, stop — that belongs to a child. This skill's own
-output is routing decisions, sequencing, the attention list, the week's focus, and the batch gate.
+output is routing decisions, sequencing, the attention list, the week's focus, a reply's CRM changes,
+and the batch gate.
 
 ## How this differs from its neighbours
 
@@ -132,12 +137,15 @@ output is routing decisions, sequencing, the attention list, the week's focus, a
 | What arrived | Mode |
 |---|---|
 | One person's signal — DM, feedback row, enquiry, card, transcript, a company name | **ROUTE** |
+| A client on an open deal answered, or a call with one was booked, moved or cancelled. Also a sweep of sales mail that turns such answers up | **REPLY** (step 8) |
 | A job that plainly needs two or more children (a whole survey sheet; "research them then write") | **SEQUENCE** |
 | A question about the pipeline — 「什麼 deal 該追」, "what's stalled", "業務進度盤點" | **REVIEW** |
 | One person's week, the asker's or a teammate's — "my weekly tasks", 「這週業務要做什麼」 | **WEEK** (step 7) |
 | Genuinely unclear | Ask **one** question, then default to ROUTE |
 
 Say which mode you picked in one sentence before acting. WEEK skips that and opens with its answer.
+REPLY also runs at the end of ROUTE or SEQUENCE when the work drafted a reply to a client on an open
+deal or booked their call, unless the child already proposed that deal's CRM changes.
 
 ### 2 · ROUTE — one input, one child
 
@@ -356,7 +364,7 @@ outcome this skill was explicitly scoped to avoid.
 
 `sales-manager` **may** write to the CRM. It **may never** write silently.
 
-Collect every intended change from step 4 into ONE batch, show it in full, and apply it
+Collect every intended change from step 4 (or, in REPLY, step 8) into ONE batch, show it in full, and apply it
 only after a single explicit confirmation:
 
 ```
@@ -549,6 +557,59 @@ through the batch gate (step 5), or it is back on the page next Monday.
 are in `done`, the owner's questions and CRM changes in the page itself (`id="waiting"` and `id="batch"`,
 near line 840), a row with no CRM task says nothing, and the link is the bare address.
 
+### 8 · REPLY — what a client's answer changes in the CRM
+
+A reply that goes out while the deal still says 「五封未回」 leaves the weekly page wrong until someone
+notices. So whoever handles the reply or the booking also shows the CRM changes, **in the same answer
+as the draft or the booking**. Nobody should have to ask for them.
+
+1. **Find the deal.** Take the client's own address from the mail or the invite, find the contact
+   (`list_contacts`), then keep the rows with that `contact_id` from the four open-stage `list_deals`
+   reads (`new`, `contacted`, `qualified`, `proposal`, `limit=100` each; a read of exactly 100 rows may
+   be cut: say so). Read the deal with `get_deal` and its open tasks with
+   `list_tasks(filter="open", limit=200)` (exactly 200 rows may be cut too: say so, and propose no new
+   task until the owner confirms there is none).
+   - **No open deal for that address:** a colleague may be answering for the contact. Look for an open
+     deal with the same `company_id`, and for one held by another client on the thread. When one turns
+     up, ask whether the answer belongs to it before anything else.
+   - **Still none:** propose nothing here. A company answering a Mode C mail, or a new lead, goes to
+     `/sales-outbound`; a website enquiry to `/sales-inbound`. A partner or a supplier is not a deal: say
+     there is none, in one line.
+   - **Two or more open deals for the contact:** ask which one the answer is about.
+   - **Another owner's deal:** change nothing. Say in one line whose it is and what looks behind.
+2. **Read what the answer means.** Only a person's own mail counts. An out-of-office, a bounce, a
+   calendar notice with no words of theirs, and our own sent mail are no answer. A booking counts once
+   the event is on the calendar; a time only offered in a draft is not booked. A client who picks a time
+   through a booking link has answered, even without a word.
+   **A no changes the list:** close only the tasks it settles, ask the owner to confirm the close and
+   its reason, and hand it to `/sales-close`. No stage move, no follow-up task, and never `lost` from
+   this step.
+3. **Pick the changes that apply:**
+
+   | What the CRM shows | Change to propose |
+   |---|---|
+   | The deal is `new` and the client answered or booked a call | `move_deal_stage` to `contacted` |
+   | An open 「五封未回 → 結案 lost（no_decision）」 task, and the client answered or booked a call | `set_task_status` `done`, as in REVIEW: the sequence ended with an answer. If mails of that sequence are still in Drafts or scheduled, tell the owner to stop them; this skill deletes none |
+   | An open task that this answer, or the reply already sent, settles | `set_task_status` `done`. When only a draft exists, the task stays open and its row says it closes once the mail is sent |
+   | A call is booked | One dated task for the step after it, due the day of the call |
+   | A call is moved | The open task for the step after it is set `drop`, and the same task is made again, due the new day. One row, so no old copy stays behind |
+   | A call is cancelled with no new time | The task for the step after it is set `drop`, and a follow-up task takes its place, due by the policy's rhythm |
+   | After the rows above, no open task with a due date | One follow-up task, due by the policy's rhythm (rule 4), never later than a `客戶時限：` line |
+   | The client named a deadline | The line `客戶時限：YYYY-MM-DD（their words）` in the deal's `notes`, written the way *Fixed facts* says. It replaces an older `客戶時限：` line, the one line this step may replace; every other line stays. An open follow-up task due later than that day is set `drop` and made again, due by it |
+
+   Never propose `qualified` here: it needs the `資格：` line (rule 8), and a call has to fill it.
+   Never `won`. A price, a discount or terms in the answer are the owner's to decide.
+   Read `company.sales-pipeline-rules` before you date a follow-up (*Fixed facts*). If it cannot be
+   read, propose the other rows and ask for the date.
+4. **Show it under the draft or the booking,** as one batch in step 5's shape: one line per change,
+   with the deal's URL, the value now and the value after. Several clients in one sweep make one batch,
+   grouped by deal. **Nothing to change** gets one line, 「CRM 已是最新」, and no question.
+5. **On the yes,** apply it by step 5's rules, then read the deal and the tasks back and say what
+   changed. A yes to the draft or the booking is not a yes to the batch.
+6. **A discovery call was booked:** offer chain 3 of step 3, once.
+
+The weekly page follows at its next run. REPLY does not edit it.
+
 ---
 
 ## Modes
@@ -571,6 +632,8 @@ near line 840), a row with no CRM task says nothing, and the link is the bare ad
   already does with email: prepare, don't send.
 - **WEEK reads the page, not the pipeline.** The team works from one page. A second list built from the
   CRM would disagree with it by Tuesday, so WEEK points at the page and says where it is behind.
+- **REPLY is a step, not a hook.** Whether an answer moves a deal takes reading it, and a hook only sees
+  that a tool ran. It also cannot see a reply sent from a phone, which a scheduled check can catch.
 - **Deal-level only, by decision.** The portfolio view lives here rather than in a
   separate skill (a second skill would likely never get built, and "I forgot to chase that
   deal" is the pain that motivated this one) — but it is fenced to deal-level facts so it
