@@ -1,6 +1,6 @@
 ---
 name: training-lecture-recap
-description: "Turn a video file or transcript into a reader-friendly lecture recap structured into five fixed sections — Summary, Theme, Q&A, Tools, Call to Action — while strictly avoiding any reference-outline detail leakage."
+description: "Turn a video file or transcript into a reader-friendly lecture recap structured into five fixed sections — Summary, Theme, Q&A, Tools, Call to Action — while strictly avoiding any reference-outline detail leakage. Also has a 陪跑 mode for coaching learners who have their own course page: after a class or Q&A it prepares the course page update, a QA recap mail draft and the homework review. Use it when the user says '整理這場講座', '講座回顧', '陪跑課後整理', '整理某某第 3 週', '寫 QA 整理信', '批改這週作業'. It never sends mail, and the page changes only after the user approves a preview."
 category: training
 project: training-lecture-recap
 platform: claude
@@ -9,10 +9,11 @@ visibility: public
 author: Peter Tu
 sheetId: "4.08"
 originalName: "處理影片回顧"
-input: "A Fireflies meeting (id/URL/title — preferred, already transcribed), a video file, a video URL, or the verbatim transcript of a recorded lecture/livestream."
-process: "Transcribe the video (if not already a transcript), remove filler words, map the cleaned content to the reference outline structure, then render the recap"
-output: "A reader-friendly recap document with five sections: Summary, Theme, Q&A, Tools, Call to Action"
+input: "A Fireflies meeting (preferred), a video file or URL, or a transcript. 陪跑 mode: the learner's course page, the week, and the transcript or the submitted homework."
+process: "Get a clean transcript, map it to the five sections, then render the recap. 陪跑 mode: check facts, write the page update and review as a private preview, publish after a yes, then draft the mail."
+output: "A recap with five sections: Summary, Theme, Q&A, Tools, Call to Action. 陪跑 mode: a course page update, a QA recap mail draft and a homework review."
 synergy: []
+connectors: ["fireflies", "google-drive", "gmail", "claude"]
 house-style: bound
 
 ---
@@ -27,6 +28,19 @@ Turn a recorded lecture, livestream, or workshop into a publishable five-section
 - `training-lecture-transcript` polishes the raw transcript itself (preserves every line).
 - `training-process-video` produces four parallel workstreams (an event-recap Doc, a Q&A knowledge-base diff, lecture-note proposals and content-idea seeds) — not a single doc.
 - `training-lecture-recap` (this skill) produces **one** narrative recap doc with five fixed sections.
+
+In 陪跑 mode this skill updates one learner's course page instead of writing a recap.
+
+---
+
+## Pick the mode
+
+| Mode | When | Do |
+|---|---|---|
+| **講座回顧** (default) | A lecture, livestream or workshop for an audience: 「整理這場講座」 | Steps 1–5 below |
+| **陪跑** | A coaching learner with their own course page: 「整理某某第 3 週」, 「寫 QA 整理信」, 「批改這週作業」 | [陪跑 mode](#陪跑-mode), and skip Steps 1–5 |
+
+If the request fits both, or names neither a lecture nor a learner, ask which one. Do not guess.
 
 ---
 
@@ -146,6 +160,47 @@ Before handing the recap to the user, verify:
 - Always preserve the speaker's voice — if they're casual, the recap is casual; if formal, formal
 - Filler-word removal is editorial — do not change meaning
 - When uncertain about a fact mentioned in the lecture, mark with `[unclear in source]` rather than guessing
+
+## 陪跑 mode
+
+For one learner, or a few who share a course page. Three outputs, together or one at a time:
+
+| Output | How to write it | Where it ends up |
+|---|---|---|
+| Course page update | `references/course-page-update.md` | The learner's page, after the user's yes |
+| QA recap mail | `references/qa-recap-mail.md`, rendered as `references/recap-mail.md` says | A Gmail draft |
+| Homework review | `references/homework-review.md` | The 批改與建議 part of the page, after the user's yes |
+
+Do only what was asked. 「批改這週作業」 needs no transcript and writes no mail. Read the reference file
+for each output before writing it; if it is not in this skill's folder, the install is incomplete, so
+say so and stop.
+
+1. **Collect.** The course page link, the week, and what the output needs: the class or Q&A transcript
+   (Fireflies as in Step 2 above, or the meeting's file in Drive), the student slides, that week's
+   homework brief, the submission. Name anything missing and leave out the part that depends on it.
+2. **Check the facts.** For each product feature, plan or limit said on the call that will be repeated,
+   open the vendor's own page. List what was said wrongly; the page and the mail correct it.
+3. **Write the page update and the review as a private preview.** Changed parts only, each marked 新增
+   or 修改. Give the user the link, then stop.
+4. **Publish after the user's yes.** Not before, and only what the preview showed. Then read the page back.
+5. **Draft the mail**, after the page is live, because its button links there. Never send it.
+6. **Report** what changed, what was left out and why, and what only the user can do: move the page's
+   shared version forward, check the recipients, send the mail.
+
+**Never, in this mode:** edit a box that holds the learner's own submission · send mail · share a
+recording · name one client on another's page or mail · copy a link that carries an access key · put
+learner data (names, addresses, page links, transcripts, homework, reviews) in a git repo, an issue or a PR.
+
+## Configuration
+
+陪跑 mode reads **learner notes**, one entry per learner. They hold names and addresses, so they never
+ship with this skill.
+
+- **Where:** the runner's own project memory or a private file the runner names. There is no Zynkr default to look up.
+- **What an entry holds:** course page link · course name · session schedule · mail recipients (To and
+  cc) · where recordings and transcripts are · which slides are the student version · sharing rules.
+- **If it is missing:** ask for the page link. Leave the recipients empty and say so. Never fill either from an old mail.
+- **Read on every run.** Nothing from it is copied into this skill.
 
 ## House style
 
